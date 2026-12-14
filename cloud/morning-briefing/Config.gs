@@ -1,0 +1,166 @@
+/**
+ * Jarvis OS — Morning Briefing Configuration & TRT Date Helpers
+ *
+ * Reads all secrets and Notion database IDs strictly from Google Apps Script
+ * PropertiesService (ScriptProperties). Never hardcode tokens or chat IDs.
+ */
+
+const TRT_TIMEZONE = "Europe/Istanbul";
+const NOTION_API_VERSION = "2022-06-28";
+
+const REQUIRED_SCRIPT_PROPERTIES_ = [
+  "TELEGRAM_BOT_TOKEN",
+  "TELEGRAM_CHAT_ID",
+  "NOTION_TOKEN",
+  "NOTION_TASKS_DB_ID",
+  "NOTION_NOTES_DB_ID",
+];
+
+const TURKISH_WEEKDAYS_ = [
+  "",
+  "Pazartesi",
+  "Salı",
+  "Çarşamba",
+  "Perşembe",
+  "Cuma",
+  "Cumartesi",
+  "Pazar",
+];
+
+const TURKISH_MONTHS_ = [
+  "Ocak",
+  "Şubat",
+  "Mart",
+  "Nisan",
+  "Mayıs",
+  "Haziran",
+  "Temmuz",
+  "Ağustos",
+  "Eylül",
+  "Ekim",
+  "Kasım",
+  "Aralık",
+];
+
+/**
+ * Loads required credentials and database IDs from Script Properties.
+ * Throws an error listing all missing or blank keys.
+ *
+ * @return {{
+ *   telegramBotToken: string,
+ *   telegramChatId: string,
+ *   notionToken: string,
+ *   notionTasksDbId: string,
+ *   notionNotesDbId: string,
+ *   timeZone: string,
+ *   notionApiVersion: string
+ * }}
+ */
+function loadConfig() {
+  const props = PropertiesService.getScriptProperties().getProperties() || {};
+  const resolved = {};
+  const missing = [];
+
+  for (let i = 0; i < REQUIRED_SCRIPT_PROPERTIES_.length; i++) {
+    const key = REQUIRED_SCRIPT_PROPERTIES_[i];
+    const rawValue = props[key];
+    const trimmed = typeof rawValue === "string" ? rawValue.trim() : "";
+
+    if (!trimmed) {
+      missing.push(key);
+    } else {
+      resolved[key] = trimmed;
+    }
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      "Missing required Script Properties: " +
+        missing.join(", ") +
+        ". Configure them in Project Settings > Script Properties."
+    );
+  }
+
+  return {
+    telegramBotToken: resolved.TELEGRAM_BOT_TOKEN,
+    telegramChatId: resolved.TELEGRAM_CHAT_ID,
+    notionToken: resolved.NOTION_TOKEN,
+    notionTasksDbId: resolved.NOTION_TASKS_DB_ID,
+    notionNotesDbId: resolved.NOTION_NOTES_DB_ID,
+    timeZone: TRT_TIMEZONE,
+    notionApiVersion: NOTION_API_VERSION,
+  };
+}
+
+/**
+ * Resolves an optional Date argument to a valid Date instance.
+ *
+ * @param {Date=} now Optional reference date (defaults to current time).
+ * @return {Date}
+ */
+function resolveDate_(now) {
+  if (now === undefined || now === null) {
+    return new Date();
+  }
+  const date = now instanceof Date ? now : new Date(now);
+  if (isNaN(date.getTime())) {
+    throw new Error("Invalid Date passed to TRT date helper.");
+  }
+  return date;
+}
+
+/**
+ * Parses an ISO date string ("YYYY-MM-DD") into numeric parts.
+ *
+ * @param {string} isoDate
+ * @return {{year: number, month: number, day: number}}
+ */
+function parseIsoDateParts_(isoDate) {
+  const parts = String(isoDate).split("-");
+  return {
+    year: Number(parts[0]),
+    month: Number(parts[1]),
+    day: Number(parts[2]),
+  };
+}
+
+/**
+ * Returns today's ISO date string ("YYYY-MM-DD") in Europe/Istanbul (TRT).
+ *
+ * @param {Date=} now Optional reference date.
+ * @return {string}
+ */
+function getTodayIsoTrt(now) {
+  const date = resolveDate_(now);
+  return Utilities.formatDate(date, TRT_TIMEZONE, "yyyy-MM-dd");
+}
+
+/**
+ * Returns ISO day of week in Europe/Istanbul (1 = Monday ... 7 = Sunday).
+ *
+ * @param {Date=} now Optional reference date.
+ * @return {number}
+ */
+function getDayOfWeekTrt(now) {
+  const iso = getTodayIsoTrt(now);
+  const parts = parseIsoDateParts_(iso);
+  const utcDay = new Date(
+    Date.UTC(parts.year, parts.month - 1, parts.day)
+  ).getUTCDay();
+  return utcDay === 0 ? 7 : utcDay;
+}
+
+/**
+ * Formats a date in Turkish for TRT, e.g. "Perşembe, 10 Aralık 2026".
+ *
+ * @param {Date=} now Optional reference date.
+ * @return {string}
+ */
+function formatTurkishDate(now) {
+  const iso = getTodayIsoTrt(now);
+  const parts = parseIsoDateParts_(iso);
+  const dayOfWeek = getDayOfWeekTrt(now);
+  const weekdayName = TURKISH_WEEKDAYS_[dayOfWeek];
+  const monthName = TURKISH_MONTHS_[parts.month - 1];
+  return weekdayName + ", " + parts.day + " " + monthName + " " + parts.year;
+}

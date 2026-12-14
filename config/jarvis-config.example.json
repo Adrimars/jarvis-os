@@ -1,0 +1,51 @@
+{
+  "_warning": "Non-secret ID registry template. Copy to config/jarvis-config.json (gitignored) and populate your own Notion and Google Drive IDs. NEVER store API tokens, Telegram bot tokens, chat IDs, or credentials here — secrets belong exclusively in Google Apps Script PropertiesService.",
+  "notion": {
+    "rootPageId": "",
+    "rootPageUrl": "",
+    "pages": {
+      "coreIdentity": {
+        "pageId": "",
+        "url": ""
+      },
+      "now": {
+        "pageId": "",
+        "url": ""
+      },
+      "longTermArchive": {
+        "pageId": "",
+        "url": ""
+      }
+    },
+    "databases": {
+      "tasksWeeklyTracker": {
+        "databaseId": "",
+        "dataSourceId": "",
+        "url": ""
+      },
+      "kendimeNotlar": {
+        "databaseId": "",
+        "dataSourceId": "",
+        "url": ""
+      },
+      "studyHub": {
+        "databaseId": "",
+        "dataSourceId": "",
+        "url": ""
+      }
+    }
+  },
+  "googleDrive": {
+    "geminiProfileFileName": "Jarvis-Gemini-Profile",
+    "geminiProfileFileId": "",
+    "geminiProfileUrl": ""
+  },
+  "briefing": {
+    "timezone": "Europe/Istanbul",
+    "dailyHourTrt": 8,
+    "weeklyReviewDay": "SUNDAY",
+    "weeklyReviewHourTrt": 20,
+    "calendarScope": "primary",
+    "notesReadOnly": true
+  }
+}

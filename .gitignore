@@ -1,0 +1,26 @@
+# Local planning documents (excluded from repository tracking)
+/prd.md
+/plan.md
+
+# Personal runtime config & generated profile (keep local; use .example.json in Git)
+config/jarvis-config.json
+exports/gemini-profile.md
+
+# Secrets and credentials (must never be committed)
+.env
+.env.*
+*secret*
+*token*
+*.key
+
+# OS metadata
+Thumbs.db
+.DS_Store
+Desktop.ini
+
+# Heavy binary study files (preserve study/.gitkeep and Markdown notes)
+study/**/*.pdf
+study/**/*.pptx
+study/**/*.ppt
+study/**/*.docx
+study/**/*.mp4

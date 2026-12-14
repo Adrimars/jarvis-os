@@ -1,0 +1,120 @@
+# Jarvis OS — 24/7 Cloud Morning Briefing Setup Runbook
+
+This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and Sunday Weekly Review Prompt using **Google Apps Script** (`Europe/Istanbul`), a **read-only Notion Internal Integration**, and the **Telegram Bot API**.
+
+> **Security Rule:** Never paste `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, or `NOTION_TOKEN` into any file inside this repository or Git history. All secrets live exclusively in Google Apps Script **Project Settings → Script Properties**.
+
+---
+
+## Step 1 — Create Your Private Telegram Bot & Capture Chat ID
+
+1. Open Telegram and start a chat with **[@BotFather](https://t.me/BotFather)**.
+2. Send `/newbot` and follow the prompts:
+   - Display name: e.g. `Jarvis Morning Briefing`
+   - Username: must end with `bot`, e.g. `my_jarvis_briefing_bot`
+3. Copy the HTTP API token BotFather gives you — this is your **`TELEGRAM_BOT_TOKEN`**.
+4. Open a private chat with your brand-new bot in Telegram and send `/start` (or `Merhaba`).
+5. In your browser, open the following URL (replacing `<TELEGRAM_BOT_TOKEN>` with your real token):
+   ```text
+   https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getUpdates
+   ```
+6. Locate `"chat":{"id": 123456789, ...}` in the JSON response. That numeric ID is your **`TELEGRAM_CHAT_ID`**.
+   - If `"result": []` is empty, send another message to your bot in Telegram and refresh the URL.
+
+---
+
+## Step 2 — Create a Strictly Read-Only Notion Integration
+
+1. Go to **[Notion Integrations](https://www.notion.so/profile/integrations)** and click **New integration**.
+2. Configure the integration:
+   - **Name:** `Jarvis Briefing Reader`
+   - **Associated workspace:** your personal Notion workspace containing `Jarvis OS`
+   - **Type:** Internal
+3. Under **Capabilities**, enable **Read content only**:
+   - Checked: **Read content**
+   - Unchecked: **Update content**, **Insert content**, **Read comments**, **Insert comments**
+   - *(This enforces the read-only guarantee: due `4. Kendime Notlar` reminders repeat daily until you triage them interactively.)*
+4. Click **Save**, then copy the **Internal Integration Secret** (`ntn_...` or `secret_...`) — this is your **`NOTION_TOKEN`**.
+5. Grant scoped access strictly to `Jarvis OS`:
+   - Open your **`Jarvis OS`** root page in Notion.
+   - Click the **`•••`** menu (top right) → **Connections** → **Connect to** → select **`Jarvis Briefing Reader`**.
+   - Do **not** connect it to legacy Notion pages outside `Jarvis OS`.
+
+---
+
+## Step 3 — Create the Google Apps Script Project & Paste Files
+
+1. Go to **[script.google.com](https://script.google.com/)** signed in with your primary Google Calendar account (`your-email@gmail.com`).
+2. Click **New project** and rename it to **`Jarvis OS Morning Briefing`**.
+3. Enable the manifest file:
+   - Click **Project Settings** (gear icon on the left sidebar).
+   - Check **"Show `appsscript.json` manifest file in editor"**.
+4. Return to the **Editor** (`<>`) tab, delete the default `Code.gs` content (or rename `Code.gs` to `Main.gs`), and create/paste all **7 files** from `cloud/morning-briefing/`:
+
+| Apps Script File | Local Source File |
+| :--- | :--- |
+| `appsscript.json` | `cloud/morning-briefing/appsscript.json` |
+| `Config.gs` | `cloud/morning-briefing/Config.gs` |
+| `NotionClient.gs` | `cloud/morning-briefing/NotionClient.gs` |
+| `CalendarClient.gs` | `cloud/morning-briefing/CalendarClient.gs` |
+| `Formatter.gs` | `cloud/morning-briefing/Formatter.gs` |
+| `TelegramClient.gs` | `cloud/morning-briefing/TelegramClient.gs` |
+| `Main.gs` | `cloud/morning-briefing/Main.gs` |
+
+   *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `CalendarClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
+5. Click **Save** (`Ctrl+S`).
+
+---
+
+## Step 4 — Configure Script Properties (Zero Hardcoded Secrets)
+
+1. Open **Project Settings** (gear icon) → scroll to **Script Properties** → click **Add script property**.
+2. Add the following **5 properties** (exact key names, no surrounding quotes):
+
+| Property Key | Value Source |
+| :--- | :--- |
+| `TELEGRAM_BOT_TOKEN` | BotFather HTTP API token from Step 1 |
+| `TELEGRAM_CHAT_ID` | Numeric private chat ID from Step 1 |
+| `NOTION_TOKEN` | Read-only integration secret from Step 2 |
+| `NOTION_TASKS_DB_ID` | `notion.databases.tasksWeeklyTracker.databaseId` in `config/jarvis-config.json` |
+| `NOTION_NOTES_DB_ID` | `notion.databases.kendimeNotlar.databaseId` in `config/jarvis-config.json` |
+
+3. Click **Save script properties**.
+
+---
+
+## Step 5 — Authorize, Install Triggers & Run Live Tests
+
+1. Return to **Editor** (`<>`) and open `Main.gs`.
+2. In the top toolbar function selector, select **`setupTriggers`** and click **Run**.
+3. Complete Google's one-time OAuth consent screen:
+   - Click **Review permissions** → choose your Google account.
+   - If Google shows "Google hasn't verified this app" (standard for personal Apps Script projects), click **Advanced** → **Go to Jarvis OS Morning Briefing (unsafe)** → **Allow**.
+   - Verify the requested scopes match our minimal manifest: read-only Google Calendar, external URL requests, and Apps Script triggers.
+4. Open the **Triggers** (alarm clock icon on the left sidebar) and confirm **exactly 2 active time-driven triggers**:
+   - `sendMorningBriefing` — Day timer, `08:00` (`Europe/Istanbul`)
+   - `sendWeeklyReviewPrompt` — Week timer, every **Sunday** at `20:00` (`Europe/Istanbul`)
+5. Return to **Editor** (`<>`) → `Main.gs` and run live tests:
+   - Select **`testBriefingNow`** → click **Run** → verify the Turkish morning briefing arrives cleanly on your Telegram phone app.
+   - Select **`testWeeklyPromptNow`** → click **Run** → verify the Sunday weekly review Turkish prompt arrives cleanly on Telegram.
+
+---
+
+## Step 6 — Verify Fault-Tolerant Partial Delivery (One-Time Check)
+
+Confirm that a failure in one data source never suppresses the rest of your morning briefing:
+
+1. In **Project Settings → Script Properties**, copy down your valid `NOTION_NOTES_DB_ID`, then temporarily change its value to `00000000-0000-0000-0000-000000000000` and click **Save script properties**.
+2. Open `Main.gs` and run **`testBriefingNow`**.
+3. Verify Telegram still receives your **Calendar** and **Tasks** sections cleanly, plus a **`⚠️ Sistem Notu`** footer reporting the `Notion Kendime Notlar` error.
+4. Immediately restore the valid `NOTION_NOTES_DB_ID` from `config/jarvis-config.json`, click **Save script properties**, and re-run **`testBriefingNow`** to verify the clean briefing returns without `⚠️ Sistem Notu`.
+
+---
+
+## Troubleshooting
+
+- **`Missing required Script Properties: ...`**: Double-check exact uppercase spelling of all 5 keys in **Project Settings → Script Properties**.
+- **`Notion API query failed (HTTP 404)`**: Either the database UUID is wrong (`databaseId` vs `dataSourceId` — always use `databaseId` without `collection://`) or `Jarvis Briefing Reader` is not connected to the `Jarvis OS` root page.
+- **`Notion API query failed (HTTP 401)`**: Verify `NOTION_TOKEN` has no extra characters and belongs to the active `Jarvis Briefing Reader` integration.
+- **`Telegram sendMessage failed (HTTP 400): chat not found`**: Make sure you sent `/start` to your bot from the Telegram account matching `TELEGRAM_CHAT_ID`.
+- **Duplicate briefings**: Re-run `setupTriggers()` once — it automatically deletes old triggers for both handlers before creating the exact 2 triggers.
