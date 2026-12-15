@@ -7,6 +7,7 @@
 
 const TRT_TIMEZONE = "Europe/Istanbul";
 const NOTION_API_VERSION = "2022-06-28";
+const DEFAULT_LINEAR_LOOKAHEAD_DAYS_ = 3;
 
 const REQUIRED_SCRIPT_PROPERTIES_ = [
   "TELEGRAM_BOT_TOKEN",
@@ -43,8 +44,32 @@ const TURKISH_MONTHS_ = [
 ];
 
 /**
- * Loads required credentials and database IDs from Script Properties.
- * Throws an error listing all missing or blank keys.
+/**
+ * Parses a non-negative integer value from Script Properties with a fallback.
+ *
+ * @param {*} rawValue
+ * @param {number} defaultValue
+ * @return {number}
+ */
+function parseNonNegativeInt_(rawValue, defaultValue) {
+  if (rawValue === undefined || rawValue === null) {
+    return defaultValue;
+  }
+  const trimmed = String(rawValue).trim();
+  if (!trimmed) {
+    return defaultValue;
+  }
+  const parsed = Number(trimmed);
+  if (!isFinite(parsed) || parsed < 0) {
+    return defaultValue;
+  }
+  return Math.floor(parsed);
+}
+
+/**
+ * Loads required credentials, Notion database IDs, and optional integration
+ * settings from Script Properties. Throws an error listing all missing or
+ * blank required keys.
  *
  * @return {{
  *   telegramBotToken: string,
@@ -52,6 +77,9 @@ const TURKISH_MONTHS_ = [
  *   notionToken: string,
  *   notionTasksDbId: string,
  *   notionNotesDbId: string,
+ *   linearEnabled: boolean,
+ *   linearApiKey: string,
+ *   linearLookaheadDays: number,
  *   timeZone: string,
  *   notionApiVersion: string
  * }}
@@ -81,12 +109,23 @@ function loadConfig() {
     );
   }
 
+  const rawLinearApiKey = props.LINEAR_API_KEY;
+  const linearApiKey =
+    typeof rawLinearApiKey === "string" ? rawLinearApiKey.trim() : "";
+  const linearLookaheadDays = parseNonNegativeInt_(
+    props.LINEAR_LOOKAHEAD_DAYS,
+    DEFAULT_LINEAR_LOOKAHEAD_DAYS_
+  );
+
   return {
     telegramBotToken: resolved.TELEGRAM_BOT_TOKEN,
     telegramChatId: resolved.TELEGRAM_CHAT_ID,
     notionToken: resolved.NOTION_TOKEN,
     notionTasksDbId: resolved.NOTION_TASKS_DB_ID,
     notionNotesDbId: resolved.NOTION_NOTES_DB_ID,
+    linearEnabled: Boolean(linearApiKey),
+    linearApiKey: linearApiKey,
+    linearLookaheadDays: linearLookaheadDays,
     timeZone: TRT_TIMEZONE,
     notionApiVersion: NOTION_API_VERSION,
   };
@@ -122,6 +161,31 @@ function parseIsoDateParts_(isoDate) {
     month: Number(parts[1]),
     day: Number(parts[2]),
   };
+}
+
+/**
+ * Adds a signed number of days to an ISO calendar date ("YYYY-MM-DD")
+ * using pure UTC arithmetic.
+ *
+ * @param {string} isoDate Base ISO date ("YYYY-MM-DD").
+ * @param {number} days Number of days to add.
+ * @return {string} Resulting ISO date ("YYYY-MM-DD").
+ */
+function addDaysToIsoDate(isoDate, days) {
+  const match = String(isoDate || "")
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    throw new Error("Invalid ISO date: " + isoDate);
+  }
+  const offset = isFinite(Number(days)) ? Math.floor(Number(days)) : 0;
+  const utc = new Date(
+    Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + offset)
+  );
+  const year = utc.getUTCFullYear();
+  const month = String(utc.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(utc.getUTCDate()).padStart(2, "0");
+  return year + "-" + month + "-" + day;
 }
 
 /**
