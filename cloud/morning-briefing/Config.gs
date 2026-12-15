@@ -8,6 +8,18 @@
 const TRT_TIMEZONE = "Europe/Istanbul";
 const NOTION_API_VERSION = "2022-06-28";
 const DEFAULT_LINEAR_LOOKAHEAD_DAYS_ = 3;
+const DEFAULT_GMAIL_ALERT_INTERVAL_MINUTES_ = 15;
+const DEFAULT_GMAIL_ALERT_KEYWORDS_ = [
+  "internship",
+  "staj",
+  "interview",
+  "mülakat",
+  "deadline",
+  "exam",
+  "sınav",
+  "acil",
+  "urgent",
+];
 
 const REQUIRED_SCRIPT_PROPERTIES_ = [
   "TELEGRAM_BOT_TOKEN",
@@ -67,6 +79,54 @@ function parseNonNegativeInt_(rawValue, defaultValue) {
 }
 
 /**
+ * Parses a positive integer value from Script Properties with a fallback.
+ *
+ * @param {*} rawValue
+ * @param {number} defaultValue
+ * @return {number}
+ */
+function parsePositiveInt_(rawValue, defaultValue) {
+  const parsed = parseNonNegativeInt_(rawValue, defaultValue);
+  return parsed > 0 ? parsed : defaultValue;
+}
+
+/**
+ * Normalizes a string token for case-insensitive bilingual matching.
+ *
+ * @param {*} value
+ * @return {string}
+ */
+function normalizeMatchText_(value) {
+  if (value === undefined || value === null) {
+    return "";
+  }
+  return String(value).trim().toLowerCase().replace(/i\u0307/g, "i");
+}
+
+/**
+ * Parses a comma-separated list from Script Properties into unique normalized tokens.
+ *
+ * @param {*} rawValue
+ * @return {string[]}
+ */
+function parseCsvList_(rawValue) {
+  if (typeof rawValue !== "string") {
+    return [];
+  }
+  const parts = rawValue.split(",");
+  const seen = {};
+  const result = [];
+  for (let i = 0; i < parts.length; i++) {
+    const token = normalizeMatchText_(parts[i]);
+    if (token && !seen[token]) {
+      seen[token] = true;
+      result.push(token);
+    }
+  }
+  return result;
+}
+
+/**
  * Loads required credentials, Notion database IDs, and optional integration
  * settings from Script Properties. Throws an error listing all missing or
  * blank required keys.
@@ -80,6 +140,9 @@ function parseNonNegativeInt_(rawValue, defaultValue) {
  *   linearEnabled: boolean,
  *   linearApiKey: string,
  *   linearLookaheadDays: number,
+ *   gmailAlertSenders: string[],
+ *   gmailAlertKeywords: string[],
+ *   gmailAlertIntervalMinutes: number,
  *   timeZone: string,
  *   notionApiVersion: string
  * }}
@@ -117,6 +180,17 @@ function loadConfig() {
     DEFAULT_LINEAR_LOOKAHEAD_DAYS_
   );
 
+  const gmailAlertSenders = parseCsvList_(props.GMAIL_ALERT_SENDERS);
+  const parsedGmailKeywords = parseCsvList_(props.GMAIL_ALERT_KEYWORDS);
+  const gmailAlertKeywords =
+    parsedGmailKeywords.length > 0
+      ? parsedGmailKeywords
+      : DEFAULT_GMAIL_ALERT_KEYWORDS_.slice();
+  const gmailAlertIntervalMinutes = parsePositiveInt_(
+    props.GMAIL_ALERT_INTERVAL_MINUTES,
+    DEFAULT_GMAIL_ALERT_INTERVAL_MINUTES_
+  );
+
   return {
     telegramBotToken: resolved.TELEGRAM_BOT_TOKEN,
     telegramChatId: resolved.TELEGRAM_CHAT_ID,
@@ -126,6 +200,9 @@ function loadConfig() {
     linearEnabled: Boolean(linearApiKey),
     linearApiKey: linearApiKey,
     linearLookaheadDays: linearLookaheadDays,
+    gmailAlertSenders: gmailAlertSenders,
+    gmailAlertKeywords: gmailAlertKeywords,
+    gmailAlertIntervalMinutes: gmailAlertIntervalMinutes,
     timeZone: TRT_TIMEZONE,
     notionApiVersion: NOTION_API_VERSION,
   };

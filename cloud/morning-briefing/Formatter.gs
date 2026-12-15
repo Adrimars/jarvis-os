@@ -309,6 +309,115 @@ function formatLinearIssuesSection_(linearIssues, todayIso) {
 }
 
 /**
+ * Formats a single urgent Gmail message block (sender, subject, TRT timestamp,
+ * match badges, and short snippet) for Telegram HTML alerts and briefings.
+ *
+ * @param {Object} email
+ * @return {string}
+ */
+function formatUrgentEmailLine_(email) {
+  const safeUrl = sanitizeHttpUrl_(email.permalink);
+  const subjectText = escapeHtml(email.subject || "(Konu Yok)");
+  const subjectPart = safeUrl
+    ? '<a href="' + safeUrl + '"><b>' + subjectText + "</b></a>"
+    : "<b>" + subjectText + "</b>";
+
+  let senderLabel = escapeHtml(
+    email.senderName || email.senderEmail || email.from || "Bilinmeyen Gönderen"
+  );
+  if (
+    email.senderName &&
+    email.senderEmail &&
+    email.senderName.toLowerCase() !== email.senderEmail.toLowerCase()
+  ) {
+    senderLabel += " (" + escapeHtml(email.senderEmail) + ")";
+  }
+
+  const meta = ["👤 " + senderLabel];
+  if (email.timeLabelTrt) {
+    meta.push("🕒 " + escapeHtml(email.timeLabelTrt) + " TRT");
+  }
+
+  if (Array.isArray(email.reasons) && email.reasons.length > 0) {
+    const badges = [];
+    for (let i = 0; i < email.reasons.length; i++) {
+      const reason = String(email.reasons[i]);
+      if (reason === "vip") {
+        badges.push("VIP");
+      } else if (reason === "starred") {
+        badges.push("Yıldızlı");
+      } else if (reason === "important") {
+        badges.push("Önemli");
+      } else if (reason.indexOf("keyword:") === 0) {
+        badges.push(reason.slice(8));
+      } else {
+        badges.push(reason);
+      }
+    }
+    if (badges.length > 0) {
+      meta.push("[" + escapeHtml(badges.join(", ")) + "]");
+    }
+  }
+
+  const lines = ["• " + subjectPart, "  " + meta.join(" · ")];
+  if (email.snippet) {
+    lines.push("  <i>" + escapeHtml(email.snippet) + "</i>");
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Formats an instant Turkish Telegram HTML alert for newly detected urgent emails.
+ *
+ * @param {Array<Object>} emails
+ * @return {string}
+ */
+function formatUrgentEmailAlert(emails) {
+  if (!Array.isArray(emails) || emails.length === 0) {
+    return "";
+  }
+
+  const header =
+    emails.length === 1
+      ? "🚨 <b>Acil E-posta Uyarısı</b>"
+      : "🚨 <b>Acil E-posta Uyarısı (" + emails.length + ")</b>";
+
+  const blocks = [header];
+  for (let i = 0; i < emails.length; i++) {
+    blocks.push(formatUrgentEmailLine_(emails[i]));
+  }
+
+  return blocks.join("\n\n");
+}
+
+/**
+ * Formats the unread urgent Gmail summary section for the morning briefing.
+ *
+ * @param {Array<Object>|null} urgentEmails
+ * @return {string}
+ */
+function formatUrgentEmailsSection_(urgentEmails) {
+  const lines = ["📩 <b>Okunmamış Acil E-postalar</b>"];
+
+  if (urgentEmails === null || urgentEmails === undefined) {
+    lines.push("<i>Gmail verisi alınamadı (aşağıdaki sistem notuna bak).</i>");
+    return lines.join("\n");
+  }
+
+  if (urgentEmails.length === 0) {
+    lines.push("<i>Son 24 saatte okunmamış acil e-posta yok.</i>");
+    return lines.join("\n");
+  }
+
+  for (let i = 0; i < urgentEmails.length; i++) {
+    lines.push(formatUrgentEmailLine_(urgentEmails[i]));
+  }
+
+  return lines.join("\n");
+}
+
+/**
  * Formats the due `Kendime Notlar` reminders section.
  *
  * @param {Array<Object>|null} dueNotes
@@ -366,6 +475,8 @@ function formatErrorFooter_(errors) {
  *   dueNotes: Array<Object>|null,
  *   linearEnabled?: boolean,
  *   linearIssues?: Array<Object>|null,
+ *   gmailEnabled?: boolean,
+ *   urgentEmails?: Array<Object>|null,
  *   errors?: Array<string>
  * }} payload
  * @return {string}
@@ -376,6 +487,8 @@ function formatMorningBriefing(payload) {
   const errors = Array.isArray(data.errors) ? data.errors.filter(Boolean) : [];
   const showLinear =
     Boolean(data.linearEnabled) || Array.isArray(data.linearIssues);
+  const showGmail =
+    Boolean(data.gmailEnabled) || Array.isArray(data.urgentEmails);
 
   const sections = [
     "☀️ <b>Günaydın!</b>\n<i>" + escapeHtml(dateLabel) + "</i>",
@@ -386,6 +499,10 @@ function formatMorningBriefing(payload) {
 
   if (showLinear) {
     sections.push(formatLinearIssuesSection_(data.linearIssues, data.todayIso));
+  }
+
+  if (showGmail) {
+    sections.push(formatUrgentEmailsSection_(data.urgentEmails));
   }
 
   sections.push(formatDueNotesSection_(data.dueNotes));
