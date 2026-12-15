@@ -1,8 +1,8 @@
 # Jarvis OS — 24/7 Cloud Morning Briefing Setup Runbook
 
-This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and Sunday Weekly Review Prompt using **Google Apps Script** (`Europe/Istanbul`), a **read-only Notion Internal Integration**, and the **Telegram Bot API**.
+This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, urgent Gmail alerts, and Sunday Weekly Review Prompt using **Google Apps Script** (`Europe/Istanbul`), a **read-only Notion Internal Integration**, and the **Telegram Bot API**.
 
-> **Security Rule:** Never paste `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTION_TOKEN`, or `LINEAR_API_KEY` into any file inside this repository or Git history. All secrets live exclusively in Google Apps Script **Project Settings → Script Properties**.
+> **Security Rule:** Never paste `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTION_TOKEN`, `LINEAR_API_KEY`, or private `GMAIL_ALERT_SENDERS` addresses/domains into any file inside this repository or Git history. All secrets and private filter rules live exclusively in Google Apps Script **Project Settings → Script Properties**.
 
 ---
 
@@ -49,7 +49,7 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and
 3. Enable the manifest file:
    - Click **Project Settings** (gear icon on the left sidebar).
    - Check **"Show `appsscript.json` manifest file in editor"**.
-4. Return to the **Editor** (`<>`) tab, delete the default `Code.gs` content (or rename `Code.gs` to `Main.gs`), and create/paste all **8 files** from `cloud/morning-briefing/`:
+4. Return to the **Editor** (`<>`) tab, delete the default `Code.gs` content (or rename `Code.gs` to `Main.gs`), and create/paste all **9 files** from `cloud/morning-briefing/`:
 
 | Apps Script File | Local Source File |
 | :--- | :--- |
@@ -57,12 +57,13 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and
 | `Config.gs` | `cloud/morning-briefing/Config.gs` |
 | `NotionClient.gs` | `cloud/morning-briefing/NotionClient.gs` |
 | `LinearClient.gs` | `cloud/morning-briefing/LinearClient.gs` |
+| `GmailClient.gs` | `cloud/morning-briefing/GmailClient.gs` |
 | `CalendarClient.gs` | `cloud/morning-briefing/CalendarClient.gs` |
 | `Formatter.gs` | `cloud/morning-briefing/Formatter.gs` |
 | `TelegramClient.gs` | `cloud/morning-briefing/TelegramClient.gs` |
 | `Main.gs` | `cloud/morning-briefing/Main.gs` |
 
-   *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `LinearClient`, `CalendarClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
+   *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `LinearClient`, `GmailClient`, `CalendarClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
 5. Click **Save** (`Ctrl+S`).
 
 ---
@@ -91,7 +92,17 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and
 
    *(If `LINEAR_API_KEY` is omitted or blank, Linear is skipped cleanly and the rest of the morning briefing runs normally.)*
 
-4. Click **Save script properties**.
+4. *(Optional — Gmail Urgent Alerts & Morning Unread Summary)* Gmail runs strictly read-only via `https://www.googleapis.com/auth/gmail.readonly` (it never sends, archives, or marks messages as read) and automatically excludes bulk newsletters (`List-Unsubscribe`), `category:promotions`, and `category:social`. Add any of these optional properties in **Project Settings → Script Properties**:
+
+| Property Key | Value Source |
+| :--- | :--- |
+| `GMAIL_ALERT_SENDERS` | Comma-separated private VIP email addresses or domains (e.g. `advisor@university.edu, careers.example.com`) |
+| `GMAIL_ALERT_KEYWORDS` | Optional comma-separated urgent terms; defaults to `internship,staj,interview,mülakat,deadline,exam,sınav,acil,urgent` when omitted or blank |
+| `GMAIL_ALERT_INTERVAL_MINUTES` | Optional trigger interval in minutes (`1`, `5`, `10`, `15`, or `30`; default: `15`) |
+
+   *(Setting `GMAIL_ALERT_KEYWORDS` replaces the default list, so include any default terms you still want to match. `GmailClient.gs` also auto-manages a bounded `ALERTED_GMAIL_IDS` property of up to 100 message IDs to prevent duplicate Telegram pings. After changing `GMAIL_ALERT_INTERVAL_MINUTES`, re-run `setupTriggers()`.)*
+
+5. Click **Save script properties**.
 
 ---
 
@@ -99,16 +110,19 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and
 
 1. Return to **Editor** (`<>`) and open `Main.gs`.
 2. In the top toolbar function selector, select **`setupTriggers`** and click **Run**.
-3. Complete Google's one-time OAuth consent screen:
+3. Complete Google's one-time (or scope-upgrade) OAuth consent screen:
    - Click **Review permissions** → choose your Google account.
+   - If you are upgrading an existing Apps Script project from Phase 2, adding `https://www.googleapis.com/auth/gmail.readonly` in `appsscript.json` will prompt a one-time OAuth re-authorization for read-only Gmail access.
    - If Google shows "Google hasn't verified this app" (standard for personal Apps Script projects), click **Advanced** → **Go to Jarvis OS Morning Briefing (unsafe)** → **Allow**.
-   - Verify the requested scopes match our minimal manifest: read-only Google Calendar, external URL requests, and Apps Script triggers.
-4. Open the **Triggers** (alarm clock icon on the left sidebar) and confirm **exactly 2 active time-driven triggers**:
+   - Verify the requested scopes match our minimal manifest: read-only Google Calendar, read-only Gmail (`gmail.readonly`), external URL requests, and Apps Script triggers.
+4. Open the **Triggers** (alarm clock icon on the left sidebar) and confirm **exactly 3 active time-driven triggers**:
    - `sendMorningBriefing` — Day timer, `08:00` (`Europe/Istanbul`)
    - `sendWeeklyReviewPrompt` — Week timer, every **Sunday** at `20:00` (`Europe/Istanbul`)
+   - `checkUrgentEmails` — Minutes timer, every `15` minutes (or configured `GMAIL_ALERT_INTERVAL_MINUTES`)
 5. Return to **Editor** (`<>`) → `Main.gs` and run live tests:
-   - Select **`testBriefingNow`** → click **Run** → verify the Turkish morning briefing arrives cleanly on your Telegram phone app.
+   - Select **`testBriefingNow`** → click **Run** → verify the Turkish morning briefing (including the unread urgent Gmail summary section) arrives cleanly on your Telegram phone app.
    - Select **`testWeeklyPromptNow`** → click **Run** → verify the Sunday weekly review Turkish prompt arrives cleanly on Telegram.
+   - Select **`testUrgentEmailCheckNow`** → click **Run** after receiving an unread test email matching a VIP sender or urgent keyword (without `List-Unsubscribe` or Promotions category) → verify an instant Turkish Telegram alert arrives, then run **`testUrgentEmailCheckNow`** a second time immediately and confirm zero duplicate alerts are sent.
 
 ---
 
@@ -130,4 +144,5 @@ Confirm that a failure in one data source never suppresses the rest of your morn
 - **`Notion API query failed (HTTP 401)`**: Verify `NOTION_TOKEN` has no extra characters and belongs to the active `Jarvis Briefing Reader` integration.
 - **`Telegram sendMessage failed (HTTP 400): chat not found`**: Make sure you sent `/start` to your bot from the Telegram account matching `TELEGRAM_CHAT_ID`.
 - **`Linear API query failed (HTTP 401)`**: Verify `LINEAR_API_KEY` is a valid Linear Personal API Key (`lin_api_...`) with no extra spaces or `"Bearer "` prefix.
-- **Duplicate briefings**: Re-run `setupTriggers()` once — it automatically deletes old triggers for both handlers before creating the exact 2 triggers.
+- **`GmailApp` permission / scope errors**: Confirm `"https://www.googleapis.com/auth/gmail.readonly"` is saved in `appsscript.json`, then run `setupTriggers()` or `testUrgentEmailCheckNow()` from the editor to approve the updated read-only Gmail OAuth scope.
+- **Duplicate briefings or alerts**: Re-run `setupTriggers()` once — it automatically deletes old triggers for all managed handlers before creating the exact 3 triggers. If an email alert unexpectedly repeats, verify `ALERTED_GMAIL_IDS` is not being manually cleared in **Script Properties**.

@@ -8,7 +8,10 @@
 const TRIGGER_HANDLERS_ = {
   MORNING_BRIEFING: "sendMorningBriefing",
   WEEKLY_REVIEW: "sendWeeklyReviewPrompt",
+  URGENT_GMAIL_CHECK: "checkUrgentEmails",
 };
+
+const SUPPORTED_GMAIL_TRIGGER_MINUTES_ = [1, 5, 10, 15, 30];
 
 /**
  * Formats an error into a concise string with any secrets redacted.
@@ -73,6 +76,8 @@ function sendMorningBriefing(triggerEventOrDate) {
   let events = null;
   let tasksSummary = null;
   let linearIssues = null;
+  let gmailEnabled = false;
+  let urgentEmails = null;
   let dueNotes = null;
 
   try {
@@ -109,6 +114,17 @@ function sendMorningBriefing(triggerEventOrDate) {
     }
   }
 
+  if (typeof fetchUrgentEmails === "function") {
+    gmailEnabled = true;
+    try {
+      urgentEmails = fetchUrgentEmails(config);
+    } catch (err) {
+      const detail = sanitizeErrorMessage_(err, config);
+      Logger.log("Gmail fetch failed: " + detail);
+      errors.push("Gmail: " + detail);
+    }
+  }
+
   const htmlMessage = formatMorningBriefing({
     dateLabel: dateLabel,
     todayIso: todayIso,
@@ -117,6 +133,8 @@ function sendMorningBriefing(triggerEventOrDate) {
     dueNotes: dueNotes,
     linearEnabled: Boolean(config.linearEnabled),
     linearIssues: linearIssues,
+    gmailEnabled: gmailEnabled,
+    urgentEmails: urgentEmails,
     errors: errors,
   });
 
@@ -133,6 +151,133 @@ function sendMorningBriefing(triggerEventOrDate) {
     chunksSent: delivery.chunksSent,
     errors: errors,
   };
+}
+
+/**
+ * Reads the persisted ALERTED_GMAIL_IDS raw string for rollback on delivery failure.
+ *
+ * @return {string|null}
+ */
+function snapshotAlertedGmailProperty_() {
+  try {
+    const scriptProps = PropertiesService.getScriptProperties();
+    if (scriptProps && typeof scriptProps.getProperty === "function") {
+      return scriptProps.getProperty("ALERTED_GMAIL_IDS");
+    }
+    if (scriptProps && typeof scriptProps.getProperties === "function") {
+      const props = scriptProps.getProperties() || {};
+      return Object.prototype.hasOwnProperty.call(props, "ALERTED_GMAIL_IDS")
+        ? props.ALERTED_GMAIL_IDS
+        : null;
+    }
+  } catch (err) {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Restores ALERTED_GMAIL_IDS if Telegram delivery fails after deduplication.
+ *
+ * @param {string|null} previousRaw
+ */
+function restoreAlertedGmailProperty_(previousRaw) {
+  try {
+    const scriptProps = PropertiesService.getScriptProperties();
+    if (!scriptProps) {
+      return;
+    }
+    if (previousRaw === null || previousRaw === undefined) {
+      if (typeof scriptProps.deleteProperty === "function") {
+        scriptProps.deleteProperty("ALERTED_GMAIL_IDS");
+      } else if (typeof scriptProps.setProperty === "function") {
+        scriptProps.setProperty("ALERTED_GMAIL_IDS", "[]");
+      }
+    } else if (typeof scriptProps.setProperty === "function") {
+      scriptProps.setProperty("ALERTED_GMAIL_IDS", String(previousRaw));
+    }
+  } catch (err) {
+    // Best-effort rollback only.
+  }
+}
+
+/**
+ * Polls recent unread Gmail threads for newly arrived urgent emails and
+ * pushes an instant Turkish Telegram alert when unalerted matches are found.
+ *
+ * @param {*=} _triggerEvent Optional GAS time-driven trigger event object.
+ * @return {{alertedCount: number, chunksSent: number}}
+ */
+function checkUrgentEmails(_triggerEvent) {
+  const config = loadConfig();
+  const urgentEmails = fetchUrgentEmails(config);
+  const previousAlertedRaw = snapshotAlertedGmailProperty_();
+  const unalerted = filterUnalertedEmails(urgentEmails);
+
+  if (unalerted.length === 0) {
+    Logger.log("No new urgent Gmail messages found.");
+    return { alertedCount: 0, chunksSent: 0 };
+  }
+
+  const htmlMessage = formatUrgentEmailAlert(unalerted);
+
+  try {
+    const delivery = sendTelegramMessage(config, htmlMessage);
+    Logger.log(
+      "Urgent Gmail alert delivered (" +
+        unalerted.length +
+        " email(s), " +
+        delivery.chunksSent +
+        " chunk(s))."
+    );
+    return {
+      alertedCount: unalerted.length,
+      chunksSent: delivery.chunksSent,
+    };
+  } catch (err) {
+    restoreAlertedGmailProperty_(previousAlertedRaw);
+    const detail = sanitizeErrorMessage_(err, config);
+    Logger.log("Urgent Gmail alert delivery failed: " + detail);
+    throw new Error(detail);
+  }
+}
+
+/**
+ * Resolves GMAIL_ALERT_INTERVAL_MINUTES to a GAS-supported everyMinutes()
+ * value (1, 5, 10, 15, or 30), defaulting to 15.
+ *
+ * @return {number}
+ */
+function resolveGmailTriggerIntervalMinutes_() {
+  let rawInterval = null;
+  try {
+    const scriptProps = PropertiesService.getScriptProperties();
+    if (scriptProps && typeof scriptProps.getProperty === "function") {
+      rawInterval = scriptProps.getProperty("GMAIL_ALERT_INTERVAL_MINUTES");
+    } else if (scriptProps && typeof scriptProps.getProperties === "function") {
+      rawInterval = (scriptProps.getProperties() || {})
+        .GMAIL_ALERT_INTERVAL_MINUTES;
+    }
+  } catch (err) {
+    rawInterval = null;
+  }
+
+  const requested = parsePositiveInt_(rawInterval, 15);
+  if (SUPPORTED_GMAIL_TRIGGER_MINUTES_.indexOf(requested) !== -1) {
+    return requested;
+  }
+
+  let closest = 15;
+  let minDiff = Infinity;
+  for (let i = 0; i < SUPPORTED_GMAIL_TRIGGER_MINUTES_.length; i++) {
+    const candidate = SUPPORTED_GMAIL_TRIGGER_MINUTES_[i];
+    const diff = Math.abs(candidate - requested);
+    if (diff < minDiff) {
+      minDiff = diff;
+      closest = candidate;
+    }
+  }
+  return closest;
 }
 
 /**
@@ -156,19 +301,21 @@ function sendWeeklyReviewPrompt(triggerEventOrDate) {
 }
 
 /**
- * Idempotently installs the 2 required Europe/Istanbul time-driven triggers:
+ * Idempotently installs the 3 Europe/Istanbul time-driven triggers:
  *   1. Daily `sendMorningBriefing` at 08:00 TRT
  *   2. Weekly `sendWeeklyReviewPrompt` on Sunday at 20:00 TRT
+ *   3. Periodic `checkUrgentEmails` every N minutes (default 15)
  *
  * Safe to re-run: deletes existing triggers for these handlers first so
  * duplicate schedules are never created.
  *
- * @return {{deleted: number, created: number}}
+ * @return {{deleted: number, created: number, gmailIntervalMinutes: number}}
  */
 function setupTriggers() {
   const managedHandlers = [
     TRIGGER_HANDLERS_.MORNING_BRIEFING,
     TRIGGER_HANDLERS_.WEEKLY_REVIEW,
+    TRIGGER_HANDLERS_.URGENT_GMAIL_CHECK,
   ];
   const existingTriggers = ScriptApp.getProjectTriggers() || [];
   let deleted = 0;
@@ -180,6 +327,8 @@ function setupTriggers() {
       deleted++;
     }
   }
+
+  const gmailIntervalMinutes = resolveGmailTriggerIntervalMinutes_();
 
   ScriptApp.newTrigger(TRIGGER_HANDLERS_.MORNING_BRIEFING)
     .timeBased()
@@ -197,15 +346,26 @@ function setupTriggers() {
     .inTimezone(TRT_TIMEZONE)
     .create();
 
+  ScriptApp.newTrigger(TRIGGER_HANDLERS_.URGENT_GMAIL_CHECK)
+    .timeBased()
+    .everyMinutes(gmailIntervalMinutes)
+    .create();
+
   Logger.log(
     "Triggers synchronized: deleted " +
       deleted +
-      " old trigger(s), created 2 active triggers in " +
+      " old trigger(s), created 3 active triggers in " +
       TRT_TIMEZONE +
-      "."
+      " (Gmail interval: " +
+      gmailIntervalMinutes +
+      "m)."
   );
 
-  return { deleted: deleted, created: 2 };
+  return {
+    deleted: deleted,
+    created: 3,
+    gmailIntervalMinutes: gmailIntervalMinutes,
+  };
 }
 
 /**
@@ -224,4 +384,13 @@ function testBriefingNow() {
  */
 function testWeeklyPromptNow() {
   return sendWeeklyReviewPrompt();
+}
+
+/**
+ * Manual Apps Script editor test entrypoint for instant Gmail urgent alerts.
+ *
+ * @return {{alertedCount: number, chunksSent: number}}
+ */
+function testUrgentEmailCheckNow() {
+  return checkUrgentEmails();
 }
