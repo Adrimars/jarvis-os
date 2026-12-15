@@ -14,6 +14,8 @@ A minimalist, zero-cost **Personal Context Operating System** built around a 4-l
   - [`memory-keeper`](.agents/skills/memory-keeper/SKILL.md): 4-layer Notion updates, 30-day archival sweep, and 5-Module Deep Discovery Interview.
   - [`daily-weekly-planner`](.agents/skills/daily-weekly-planner/SKILL.md): Daily check-in, Google Calendar alignment, `Kendime Notlar` triage, and agent-driven weekly closure.
   - [`gemini-sync`](.agents/skills/gemini-sync/SKILL.md): Synthesizes a compact 1-page profile (`<=600` words) to `exports/gemini-profile.md` and syncs in place to Google Drive (`Jarvis-Gemini-Profile`).
+- **Google Drive Shared Hub (`googleDrive.jarvisRootFolderId`):**
+  - Centralized cloud root (`Jarvis/`) indexing `Study/` course folders (`courseFolders`) and non-study domain folders (`domainFolders`, e.g., `Travel`, `Personal`, `Inbox`) in `config/jarvis-config.json` for zero-URL auto-discovery across workflows.
 - **24/7 Cloud Morning Briefing (`cloud/morning-briefing/`):**
   - Runs on Google Apps Script (`Europe/Istanbul`, zero server cost) using a strictly **read-only** Notion integration, primary Google Calendar, and Telegram Bot API.
   - Daily `08:00` morning briefing (Calendar + today/overdue tasks + open weekly goals + due `Kendime Notlar` reminders) and Sunday `20:00` AI-driven weekly closure reminder.
@@ -42,7 +44,7 @@ A minimalist, zero-cost **Personal Context Operating System** built around a 4-l
    ```bash
    cp config/jarvis-config.example.json config/jarvis-config.json
    ```
-   Create your 6-item `Jarvis OS` hub in Notion and populate your page/database/data-source IDs in `config/jarvis-config.json`.
+   Create your 6-item `Jarvis OS` hub in Notion and a `Jarvis` root folder (with `Study` and shared domain subfolders) in Google Drive, then populate your page/database/data-source and Drive IDs in `config/jarvis-config.json`.
 2. **Deploy the 24/7 Telegram Morning Briefing:**
    Follow [`cloud/morning-briefing/SETUP.md`](cloud/morning-briefing/SETUP.md) to configure your Telegram Bot, read-only Notion integration, and Google Apps Script `ScriptProperties` (no secrets ever enter this repository).
 3. **Connect Multi-AI Surfaces Safely:**

@@ -4,17 +4,22 @@ Jarvis OS is a Personal Context OS and Second Brain. Notion (`Jarvis OS`) is the
 
 ## Workspace Map & Single Source of IDs
 
-Always read [`config/jarvis-config.json`](config/jarvis-config.json) (gitignored local copy of [`config/jarvis-config.example.json`](config/jarvis-config.example.json)) before querying Notion or syncing Google Drive — it is the **single source of truth** for all live Notion page/database/data-source IDs, Google Drive file IDs, and briefing settings. Read exact root page, child page, database (`databaseId`), and MCP data-source (`dataSourceId`) IDs from `config/jarvis-config.json` rather than hardcoding them in prompts or scripts. If an ID field is empty (`""`) or the local config file does not exist yet, report that hub setup has not populated it yet instead of guessing IDs.
+Always read [`config/jarvis-config.json`](config/jarvis-config.json) (gitignored local copy of [`config/jarvis-config.example.json`](config/jarvis-config.example.json)) before querying Notion or syncing Google Drive — it is the **single source of truth** for all live Notion page/database/data-source IDs, Google Drive file and shared hub folder IDs, and briefing settings. Read exact root page, child page, database (`databaseId`), and MCP data-source (`dataSourceId`) IDs, plus `googleDrive` hub IDs (`jarvisRootFolderId`, `studyFolderId`, `courseFolders`, `domainFolders`), from `config/jarvis-config.json` rather than hardcoding them in prompts or scripts. If an ID field is empty (`""`) or the local config file does not exist yet, report that hub setup has not populated it yet instead of guessing IDs.
 
 | Path | Role |
 | :--- | :--- |
-| `config/jarvis-config.example.json` | Tracked template for non-secret Notion IDs, Google Drive file ID, and briefing config |
+| `config/jarvis-config.example.json` | Tracked template for non-secret Notion IDs, Google Drive IDs, and briefing config |
 | `config/jarvis-config.json` | Local gitignored registry populated with your live Notion and Google Drive IDs |
 | `.agents/skills/` | Modular Antigravity skills (`study-tutor`, `memory-keeper`, `daily-weekly-planner`, `gemini-sync`) |
 | `study/` | Local drop-in study materials (binary decks gitignored; Markdown notes trackable) |
 | `exports/` | Generated portable outputs, including `exports/gemini-profile.md` |
 | `cloud/morning-briefing/` | Google Apps Script source for the 24/7 Telegram morning briefing and Sunday review prompt |
 | `docs/` | Setup runbooks for multi-AI surfaces |
+
+### Shared Google Drive Hub (`googleDrive.jarvisRootFolderId`)
+
+- **Shared Cloud Files Root:** `googleDrive.jarvisRootFolderId` (the `Jarvis` Drive root folder) is the centralized cloud file root across all workflows — course decks and slides live under `googleDrive.studyFolderId` (`courseFolders`), while cross-workflow shared folders (such as `Travel`, `Personal`, `Inbox`) live under `googleDrive.domainFolders`.
+- **Auto-Discovery First:** Whenever the user references a course deck, trip itinerary, ticket, or dropped file without pasting a URL, resolve IDs from `config/jarvis-config.json` and browse via `gdrive readonly ls` / `gdrive readonly search` instead of asking for links.
 
 ## 4-Layer Memory Protocol
 
@@ -67,7 +72,7 @@ Add new life domains (e.g., Finance, Fitness Log, Book Notes) without breaking m
 
 1. **Notion:** Add a sub-database or view nested cleanly under an appropriate page inside `Jarvis OS`, preserving the exact 6-item top-level root (`1.`–`6.`). Register any new IDs in `config/jarvis-config.json`.
 2. **Skills:** Create a new modular folder `.agents/skills/<skill-name>/SKILL.md` (with optional `references/` or `scripts/`) and add one row to the Skill Routing table above.
-3. **Heavy Files:** Store large binary files (PDFs, PowerPoints, videos, exported guides) in Google Drive or gitignored `study/` — keep Notion pages lean and text-focused.
+3. **Heavy Files:** Store large binary files (PDFs, PowerPoints, videos, exported guides) under Google Drive (`googleDrive.jarvisRootFolderId`) or gitignored `study/` — keep Notion pages lean and text-focused.
 
 ## Security & Isolation Guardrails
 

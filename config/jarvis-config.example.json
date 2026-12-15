@@ -38,7 +38,13 @@
   "googleDrive": {
     "geminiProfileFileName": "Jarvis-Gemini-Profile",
     "geminiProfileFileId": "",
-    "geminiProfileUrl": ""
+    "geminiProfileUrl": "",
+    "jarvisRootFolderId": "",
+    "jarvisRootFolderUrl": "",
+    "studyFolderId": "",
+    "studyFolderUrl": "",
+    "courseFolders": {},
+    "domainFolders": {}
   },
   "briefing": {
     "timezone": "Europe/Istanbul",
