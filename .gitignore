@@ -1,10 +1,13 @@
 # Local planning documents (excluded from repository tracking)
 /prd.md
 /plan.md
+/plan-archive.md
+*.bak-*
 
-# Personal runtime config & generated profile (keep local; use .example.json in Git)
+# Personal runtime config, clasp bindings & generated profile (keep local; use .example.json in Git)
 config/jarvis-config.json
 exports/gemini-profile.md
+.clasp.json
 
 # Secrets and credentials (must never be committed)
 .env

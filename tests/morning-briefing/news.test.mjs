@@ -1,429 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
+import { ALL_GAS_FILES, createGasContext } from "./_helpers.mjs";
 
-const GAS_DIR = path.resolve(process.cwd(), "cloud", "morning-briefing");
 const NEWS_TEST_FILES = ["Config.gs", "NewsClient.gs"];
-const ALL_GAS_FILES = [
-  "Config.gs",
-  "NotionClient.gs",
-  "LinearClient.gs",
-  "GmailClient.gs",
-  "CalendarClient.gs",
-  "NewsClient.gs",
-  "Formatter.gs",
-  "TelegramClient.gs",
-  "Main.gs",
-];
 
-function formatDateInTrt(date, pattern) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Istanbul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })
-    .formatToParts(date)
-    .reduce((acc, p) => {
-      acc[p.type] = p.value;
-      return acc;
-    }, {});
-
-  if (pattern === "yyyy-MM-dd") {
-    return `${parts.year}-${parts.month}-${parts.day}`;
-  }
-  if (pattern === "HH:mm") {
-    return `${parts.hour}:${parts.minute}`;
-  }
-  if (pattern === "XXX") {
-    return "+03:00";
-  }
-  throw new Error(`Unsupported test pattern: ${pattern}`);
-}
-
-function decodeXmlEntities(text) {
-  return String(text)
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
-      String.fromCodePoint(parseInt(hex, 16))
-    )
-    .replace(/&#([0-9]+);/g, (_, dec) =>
-      String.fromCodePoint(parseInt(dec, 10))
-    )
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
-
-function makeNamespace(prefix, uri) {
-  return {
-    getPrefix: () => prefix || "",
-    getURI: () => uri || "",
-  };
-}
-
-/**
- * Minimal JDOM2-compatible XmlService shim for Google Apps Script RSS 1.0/2.0
- * and Atom feed tests (supports namespaces, attributes, CDATA, and strict tag matching).
- */
-function parseXmlDocument(xmlInput) {
-  const xml = String(xmlInput || "");
-  if (!xml.trim()) {
-    throw new Error("Premature end of file.");
-  }
-
-  let pos = 0;
-  if (xml.charCodeAt(0) === 0xfeff) {
-    throw new Error("Content is not allowed in prolog.");
-  }
-
-  const stack = [];
-  let rootNode = null;
-
-  function createElementWrapper(node) {
-    return {
-      getName: () => node.localName,
-      getNamespace: () => makeNamespace(node.prefix, node.nsUri),
-      getText: () => node.textParts.join(""),
-      getAttribute: (name) =>
-        Object.prototype.hasOwnProperty.call(node.attrs, name)
-          ? { getValue: () => node.attrs[name] }
-          : null,
-      getChildren: (name, ns) => {
-        if (!name) {
-          return node.children.map(createElementWrapper);
-        }
-        const expectedUri = ns && typeof ns.getURI === "function" ? ns.getURI() : "";
-        return node.children
-          .filter(
-            (child) =>
-              child.localName === name && (child.nsUri || "") === expectedUri
-          )
-          .map(createElementWrapper);
-      },
-      getChild: (name, ns) => {
-        const expectedUri = ns && typeof ns.getURI === "function" ? ns.getURI() : "";
-        const found = node.children.find(
-          (child) =>
-            child.localName === name && (child.nsUri || "") === expectedUri
-        );
-        return found ? createElementWrapper(found) : null;
-      },
-      getChildText: (name, ns) => {
-        const expectedUri = ns && typeof ns.getURI === "function" ? ns.getURI() : "";
-        const found = node.children.find(
-          (child) =>
-            child.localName === name && (child.nsUri || "") === expectedUri
-        );
-        return found ? found.textParts.join("") : null;
-      },
-    };
-  }
-
-  while (pos < xml.length) {
-    if (xml.startsWith("<!--", pos)) {
-      const end = xml.indexOf("-->", pos + 4);
-      if (end === -1) throw new Error("Unclosed XML comment.");
-      pos = end + 3;
-      continue;
-    }
-    if (xml.startsWith("<?", pos)) {
-      const end = xml.indexOf("?>", pos + 2);
-      if (end === -1) throw new Error("Unclosed XML processing instruction.");
-      pos = end + 2;
-      continue;
-    }
-    if (xml.startsWith("<![CDATA[", pos)) {
-      const end = xml.indexOf("]]>", pos + 9);
-      if (end === -1) throw new Error("Unclosed CDATA section.");
-      if (stack.length > 0) {
-        stack[stack.length - 1].textParts.push(xml.slice(pos + 9, end));
-      }
-      pos = end + 3;
-      continue;
-    }
-    if (xml[pos] === "<") {
-      if (xml[pos + 1] === "/") {
-        const closeEnd = xml.indexOf(">", pos + 2);
-        if (closeEnd === -1) throw new Error("Unclosed closing tag.");
-        const closeName = xml.slice(pos + 2, closeEnd).trim();
-        const popped = stack.pop();
-        if (!popped || popped.rawName !== closeName) {
-          throw new Error(`Mismatched closing tag </${closeName}>.`);
-        }
-        pos = closeEnd + 1;
-        continue;
-      }
-
-      const tagEnd = xml.indexOf(">", pos + 1);
-      if (tagEnd === -1) throw new Error("Unclosed opening tag.");
-      let inside = xml.slice(pos + 1, tagEnd).trim();
-      const selfClosing = inside.endsWith("/");
-      if (selfClosing) {
-        inside = inside.slice(0, -1).trim();
-      }
-
-      const nameMatch = inside.match(/^([^\s/>]+)/);
-      if (!nameMatch) throw new Error("Malformed opening tag.");
-      const rawName = nameMatch[1];
-      const attrChunk = inside.slice(rawName.length);
-
-      const parentNsMap =
-        stack.length > 0 ? stack[stack.length - 1].nsMap : { "": "" };
-      const nsMap = { ...parentNsMap };
-      const attrs = {};
-
-      const attrRegex = /([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-      let m;
-      while ((m = attrRegex.exec(attrChunk)) !== null) {
-        const attrName = m[1];
-        const attrVal = decodeXmlEntities(m[2] !== undefined ? m[2] : m[3]);
-        if (attrName === "xmlns") {
-          nsMap[""] = attrVal;
-        } else if (attrName.startsWith("xmlns:")) {
-          nsMap[attrName.slice(6)] = attrVal;
-        } else {
-          attrs[attrName] = attrVal;
-        }
-      }
-
-      const colonIdx = rawName.indexOf(":");
-      const prefix = colonIdx !== -1 ? rawName.slice(0, colonIdx) : "";
-      const localName = colonIdx !== -1 ? rawName.slice(colonIdx + 1) : rawName;
-      const nsUri = nsMap[prefix] || "";
-
-      const node = {
-        rawName,
-        prefix,
-        localName,
-        nsUri,
-        nsMap,
-        attrs,
-        textParts: [],
-        children: [],
-      };
-
-      if (stack.length > 0) {
-        stack[stack.length - 1].children.push(node);
-      } else if (!rootNode) {
-        rootNode = node;
-      } else {
-        throw new Error("Multiple XML root elements.");
-      }
-
-      if (!selfClosing) {
-        stack.push(node);
-      }
-      pos = tagEnd + 1;
-      continue;
-    }
-
-    const nextTag = xml.indexOf("<", pos);
-    const chunk = nextTag === -1 ? xml.slice(pos) : xml.slice(pos, nextTag);
-    if (stack.length > 0) {
-      stack[stack.length - 1].textParts.push(decodeXmlEntities(chunk));
-    } else if (chunk.trim()) {
-      throw new Error("Content outside root element.");
-    }
-    pos = nextTag === -1 ? xml.length : nextTag;
-  }
-
-  if (stack.length > 0 || !rootNode) {
-    throw new Error("Unclosed XML elements or missing root element.");
-  }
-
-  return {
-    getRootElement: () => createElementWrapper(rootNode),
-  };
-}
-
-function createNewsGasContext({
-  properties = {},
-  files = NEWS_TEST_FILES,
-  fetchHandler = null,
-  existingTriggers = [],
-} = {}) {
-  const logs = [];
-  const fetchCalls = [];
-  const createdTriggers = [];
-  const deletedTriggers = [];
-  const store = {
-    TELEGRAM_BOT_TOKEN: "tg-secret-token",
-    TELEGRAM_CHAT_ID: "123456789",
-    NOTION_TOKEN: "notion-secret-token",
-    NOTION_TASKS_DB_ID: "tasks-db-id",
-    NOTION_NOTES_DB_ID: "notes-db-id",
-    ...properties,
-  };
-
-  const sandbox = {
-    console,
-    Date,
-    Math,
-    Number,
-    String,
-    Boolean,
-    Array,
-    Object,
-    JSON,
-    RegExp,
-    Error,
-    isFinite,
-    isNaN,
-    encodeURIComponent,
-    PropertiesService: {
-      getScriptProperties() {
-        return {
-          getProperties() {
-            return { ...store };
-          },
-          getProperty(key) {
-            return Object.prototype.hasOwnProperty.call(store, key)
-              ? store[key]
-              : null;
-          },
-          setProperty(key, value) {
-            store[key] = String(value);
-          },
-        };
-      },
-    },
-    Utilities: {
-      formatDate(date, _tz, pattern) {
-        return formatDateInTrt(date, pattern);
-      },
-    },
-    Logger: {
-      log(msg) {
-        logs.push(String(msg));
-      },
-    },
-    CalendarApp: {
-      GuestStatus: { NO: "NO" },
-      getDefaultCalendar() {
-        return {
-          getEvents() {
-            return [];
-          },
-        };
-      },
-    },
-    GmailApp: {
-      search() {
-        return [];
-      },
-    },
-    XmlService: {
-      getNamespace(prefixOrUri, maybeUri) {
-        if (maybeUri !== undefined) {
-          return makeNamespace(prefixOrUri, maybeUri);
-        }
-        return makeNamespace("", prefixOrUri);
-      },
-      parse(xmlText) {
-        return parseXmlDocument(xmlText);
-      },
-    },
-    UrlFetchApp: {
-      fetch(url, options) {
-        fetchCalls.push({ url, options });
-        if (!fetchHandler) {
-          throw new Error(`Unexpected UrlFetchApp.fetch to ${url}`);
-        }
-        const res = fetchHandler(url, options);
-        const status = res.status ?? 200;
-        const body =
-          typeof res.body === "string" ? res.body : JSON.stringify(res.body);
-        return {
-          getResponseCode() {
-            return status;
-          },
-          getContentText() {
-            return body;
-          },
-        };
-      },
-    },
-    ScriptApp: {
-      WeekDay: { SUNDAY: "SUNDAY", SATURDAY: "SATURDAY" },
-      getProjectTriggers() {
-        return existingTriggers;
-      },
-      deleteTrigger(trigger) {
-        deletedTriggers.push(trigger);
-      },
-      newTrigger(handlerFunction) {
-        const spec = { handlerFunction };
-        const builder = {
-          timeBased() {
-            return builder;
-          },
-          everyDays(days) {
-            spec.everyDays = days;
-            return builder;
-          },
-          onWeekDay(day) {
-            spec.onWeekDay = day;
-            return builder;
-          },
-          atHour(hour) {
-            spec.atHour = hour;
-            return builder;
-          },
-          nearMinute(minute) {
-            spec.nearMinute = minute;
-            return builder;
-          },
-          inTimezone(tz) {
-            spec.inTimezone = tz;
-            return builder;
-          },
-          everyMinutes(minutes) {
-            spec.everyMinutes = minutes;
-            return builder;
-          },
-          create() {
-            createdTriggers.push(spec);
-            return spec;
-          },
-        };
-        return builder;
-      },
-    },
-  };
-
-  const context = vm.createContext(sandbox);
-  for (const file of files) {
-    const fullPath = path.join(GAS_DIR, file);
-    const code = fs.readFileSync(fullPath, "utf8");
-    vm.runInContext(code, context, { filename: fullPath });
-  }
-
-  return {
-    context,
-    store,
-    logs,
-    fetchCalls,
-    createdTriggers,
-    deletedTriggers,
-  };
-}
-
-test("parseFeedXml_ handles RSS 2.0 (with UTF-8 BOM), RSS 1.0 RDF with dc:date, and Atom rel='alternate' links", () => {
-  const { context } = createNewsGasContext();
+test("parseFeedXml_ decodes CDATA HTML entities once and handles RSS 2.0 (with BOM), RSS 1.0 RDF, and Atom", () => {
+  const { context } = createGasContext({ files: NEWS_TEST_FILES });
 
   const rss2WithBom = `\uFEFF<?xml version="1.0" encoding="utf-8"?>
     <rss version="2.0">
       <channel>
         <title>Anadolu Ajansı</title>
         <item>
-          <title><![CDATA[Merkez Bankası faiz &amp; kararını açıkladı]]></title>
+          <title><![CDATA[Merkez Bankası faiz &amp; kararını açıkladı &#8217;26 &mdash; özet]]></title>
           <link>https://www.aa.com.tr/tr/ekonomi/1?a=1&amp;b=2</link>
           <pubDate>Sat, 19 Dec 2026 08:30:00 +0300</pubDate>
         </item>
@@ -437,10 +27,25 @@ test("parseFeedXml_ handles RSS 2.0 (with UTF-8 BOM), RSS 1.0 RDF with dc:date, 
 
   const rssItems = Array.from(context.parseFeedXml_(rss2WithBom, "Anadolu Ajansı"));
   assert.equal(rssItems.length, 1);
-  assert.equal(rssItems[0].title, "Merkez Bankası faiz &amp; kararını açıkladı");
+  assert.equal(
+    rssItems[0].title,
+    "Merkez Bankası faiz & kararını açıkladı ’26 — özet"
+  );
   assert.equal(rssItems[0].url, "https://www.aa.com.tr/tr/ekonomi/1?a=1&b=2");
   assert.equal(rssItems[0].source, "Anadolu Ajansı");
-  assert.equal(rssItems[0].publishedMs, Date.parse("Sat, 19 Dec 2026 08:30:00 +0300"));
+  assert.equal(
+    rssItems[0].publishedMs,
+    Date.parse("Sat, 19 Dec 2026 08:30:00 +0300")
+  );
+
+  // Confirm downstream Telegram HTML escaping happens once (never &amp;amp;).
+  const { context: fmtCtx } = createGasContext({ files: ALL_GAS_FILES });
+  const digestHtml = fmtCtx.formatWeekendNewsDigest({
+    dateLabel: "Cumartesi, 19 Aralık 2026",
+    categories: [{ name: "Ekonomi", items: rssItems }],
+  });
+  assert.equal(digestHtml.includes("faiz &amp; kararını"), true);
+  assert.equal(digestHtml.includes("&amp;amp;"), false);
 
   const rdfXml = `
     <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
@@ -483,13 +88,24 @@ test("parseFeedXml_ handles RSS 2.0 (with UTF-8 BOM), RSS 1.0 RDF with dc:date, 
   assert.equal(atomItems[1].publishedMs, Date.parse("2026-12-17T09:00:00Z"));
 });
 
-test("resolveNewsFeeds_ merges valid NEWS_FEEDS_JSON overrides and falls back cleanly on missing or invalid JSON", () => {
-  const { context: invalidCtx } = createNewsGasContext({
+test("resolveNewsFeeds_ uses official HN RSS, merges valid NEWS_FEEDS_JSON overrides, and logs warnings on invalid JSON or unknown categories", () => {
+  const { context: invalidCtx, logs: invalidLogs } = createGasContext({
+    files: NEWS_TEST_FILES,
     properties: { NEWS_FEEDS_JSON: "{not-valid-json" },
   });
   const invalidFeeds = invalidCtx.resolveNewsFeeds_();
   assert.equal(invalidFeeds["Teknoloji & AI"].length, 3);
+  assert.equal(
+    Array.from(invalidFeeds["Teknoloji & AI"]).some(
+      (f) => f.url === "https://news.ycombinator.com/rss"
+    ),
+    true
+  );
   assert.equal(invalidFeeds.Bilim.length, 2);
+  assert.equal(
+    invalidLogs.some((l) => l.includes("NEWS_FEEDS_JSON is invalid JSON")),
+    true
+  );
 
   const customMap = {
     "Teknoloji & AI": [
@@ -498,8 +114,10 @@ test("resolveNewsFeeds_ merges valid NEWS_FEEDS_JSON overrides and falls back cl
     ],
     Bilim: [{ name: "Invalid Only", url: "ftp://example.com/feed" }],
     Ekonomi: [],
+    Spor: [{ name: "Unknown Category", url: "https://sports.example.com/rss" }],
   };
-  const { context: customCtx } = createNewsGasContext({
+  const { context: customCtx, logs: customLogs } = createGasContext({
+    files: NEWS_TEST_FILES,
     properties: { NEWS_FEEDS_JSON: JSON.stringify(customMap) },
   });
   const merged = customCtx.resolveNewsFeeds_();
@@ -507,15 +125,16 @@ test("resolveNewsFeeds_ merges valid NEWS_FEEDS_JSON overrides and falls back cl
     Array.from(merged["Teknoloji & AI"]).map((f) => ({ name: f.name, url: f.url })),
     [{ name: "Custom Tech", url: "https://tech.example.com/rss.xml" }]
   );
-  // All-invalid array falls back to defaults for Bilim.
   assert.equal(merged.Bilim.length, 2);
-  // Explicit empty array clears Ekonomi.
   assert.equal(merged.Ekonomi.length, 0);
-  // Untouched categories preserve defaults.
   assert.equal(merged["Türkiye Gündemi"].length, 3);
+  assert.equal(
+    customLogs.some((l) => l.includes("unrecognized category 'Spor'")),
+    true
+  );
 });
 
-test("fetchWeekendNewsDigest filters 7-day window, deduplicates Jaccard >= 0.6, isolates partial feed failures, and caps at 4 per category", () => {
+test("fetchWeekendNewsDigest uses fetchAll, enforces round-robin source diversity, filters 7-day window, deduplicates Jaccard >= 0.6, and isolates partial failures", () => {
   const customFeeds = {
     "Teknoloji & AI": [
       { name: "TechOne", url: "https://feeds.example.com/tech1.xml" },
@@ -523,12 +142,17 @@ test("fetchWeekendNewsDigest filters 7-day window, deduplicates Jaccard >= 0.6, 
       { name: "BrokenHTTP", url: "https://feeds.example.com/broken.xml" },
     ],
     Ekonomi: [{ name: "BrokenXML", url: "https://feeds.example.com/badxml.xml" }],
-    "Türkiye Gündemi": [{ name: "UndatedTR", url: "https://feeds.example.com/undated.xml" }],
+    "Türkiye Gündemi": [
+      { name: "WireFeed", url: "https://feeds.example.com/wire.xml" },
+      { name: "BBC Türkçe", url: "https://feeds.example.com/bbc-tr.xml" },
+      { name: "DW Türkçe", url: "https://feeds.example.com/dw-tr.xml" },
+    ],
     "Dünya Siyaseti": [],
     Bilim: [{ name: "ScienceAtom", url: "https://feeds.example.com/science.atom" }],
   };
 
-  const { context } = createNewsGasContext({
+  const { context, fetchAllCalls } = createGasContext({
+    files: NEWS_TEST_FILES,
     properties: { NEWS_FEEDS_JSON: JSON.stringify(customFeeds) },
     fetchHandler(url) {
       if (url.endsWith("/tech1.xml")) {
@@ -558,11 +182,30 @@ test("fetchWeekendNewsDigest filters 7-day window, deduplicates Jaccard >= 0.6, 
       if (url.endsWith("/badxml.xml")) {
         return { status: 200, body: "<rss><channel><item><title>Unclosed" };
       }
-      if (url.endsWith("/undated.xml")) {
+      if (url.endsWith("/wire.xml")) {
         return {
           status: 200,
           body: `<rss version="2.0"><channel>
-            <item><title>İzmir raylı sistem hattı genişletildi</title><link>https://tr.example.com/1</link></item>
+            <item><title>Wire story alpha one</title><link>https://wire.example.com/1</link><pubDate>Sat, 19 Dec 2026 06:50:00 GMT</pubDate></item>
+            <item><title>Wire story beta two</title><link>https://wire.example.com/2</link><pubDate>Sat, 19 Dec 2026 06:40:00 GMT</pubDate></item>
+            <item><title>Wire story gamma three</title><link>https://wire.example.com/3</link><pubDate>Sat, 19 Dec 2026 06:30:00 GMT</pubDate></item>
+            <item><title>Wire story delta four</title><link>https://wire.example.com/4</link><pubDate>Sat, 19 Dec 2026 06:20:00 GMT</pubDate></item>
+          </channel></rss>`,
+        };
+      }
+      if (url.endsWith("/bbc-tr.xml")) {
+        return {
+          status: 200,
+          body: `<rss version="2.0"><channel>
+            <item><title>BBC analiz enerji koridoru</title><link>https://bbc.example.com/1</link><pubDate>Fri, 18 Dec 2026 18:00:00 GMT</pubDate></item>
+          </channel></rss>`,
+        };
+      }
+      if (url.endsWith("/dw-tr.xml")) {
+        return {
+          status: 200,
+          body: `<rss version="2.0"><channel>
+            <item><title>DW rapor teknoloji ihracatı</title><link>https://dw.example.com/1</link><pubDate>Fri, 18 Dec 2026 17:00:00 GMT</pubDate></item>
           </channel></rss>`,
         };
       }
@@ -588,13 +231,13 @@ test("fetchWeekendNewsDigest filters 7-day window, deduplicates Jaccard >= 0.6, 
   const categories = Array.from(digest.categories);
   const errors = Array.from(digest.errors);
 
+  assert.equal(fetchAllCalls.length, 1);
   assert.equal(categories.length, 5);
   assert.deepEqual(
     categories.map((c) => c.name),
     ["Teknoloji & AI", "Ekonomi", "Türkiye Gündemi", "Dünya Siyaseti", "Bilim"]
   );
 
-  // Tech: Quantum chip (Sat) + GPT-5 (Fri, dup dropped) + Linux (Thu) + Rust (Wed) = top 4; WebAssembly (Tue) trimmed, Old dropped.
   const techTitles = Array.from(categories[0].items).map((i) => i.title);
   assert.deepEqual(techTitles, [
     "Quantum chip error rate drops sharply",
@@ -603,25 +246,68 @@ test("fetchWeekendNewsDigest filters 7-day window, deduplicates Jaccard >= 0.6, 
     "Rust compiler speeds up incremental builds",
   ]);
 
-  // Undated fallback preserved for feed that omits all timestamps.
-  assert.equal(categories[2].items.length, 1);
-  assert.equal(
-    categories[2].items[0].title,
-    "İzmir raylı sistem hattı genişletildi"
-  );
+  // Round-robin source diversity: WireFeed has 4 newer items, yet BBC Türkçe & DW Türkçe each get a slot.
+  const trSources = Array.from(categories[2].items).map((i) => i.source);
+  assert.equal(trSources.includes("WireFeed"), true);
+  assert.equal(trSources.includes("BBC Türkçe"), true);
+  assert.equal(trSources.includes("DW Türkçe"), true);
+  assert.equal(categories[2].items.length, 4);
 
-  // Atom entry parsed for Bilim.
   assert.equal(categories[4].items.length, 1);
   assert.equal(categories[4].items[0].url, "https://sci.example.com/jwst");
 
-  // Two isolated feed errors captured cleanly.
   assert.equal(errors.length, 2);
   assert.match(errors[0], /^Teknoloji & AI \/ BrokenHTTP: HTTP 503/);
   assert.match(errors[1], /^Ekonomi \/ BrokenXML: XML parse failed/);
 });
 
+test("fetchWeekendNewsDigest falls back to isolated per-feed fetches when UrlFetchApp.fetchAll throws and redacts URL query strings in errors", () => {
+  const customFeeds = {
+    "Teknoloji & AI": [
+      { name: "HealthyFeed", url: "https://feeds.example.com/ok.xml" },
+      {
+        name: "TimeoutFeed",
+        url: "https://feeds.example.com/dead.xml?api_key=super_secret_query",
+      },
+    ],
+    Ekonomi: [],
+    "Türkiye Gündemi": [],
+    "Dünya Siyaseti": [],
+    Bilim: [],
+  };
+
+  const { context, fetchAllCalls } = createGasContext({
+    files: NEWS_TEST_FILES,
+    properties: { NEWS_FEEDS_JSON: JSON.stringify(customFeeds) },
+    fetchAllHandler() {
+      throw new Error("Timeout: https://feeds.example.com/dead.xml?api_key=super_secret_query");
+    },
+    fetchHandler(url) {
+      if (url.includes("dead.xml")) {
+        throw new Error(`Timeout: ${url}`);
+      }
+      return {
+        status: 200,
+        body: `<rss version="2.0"><channel>
+          <item><title>Fallback survived</title><link>https://ok.example.com/1</link><pubDate>Fri, 18 Dec 2026 12:00:00 GMT</pubDate></item>
+        </channel></rss>`,
+      };
+    },
+  });
+
+  const digest = context.fetchWeekendNewsDigest(
+    new Date("2026-12-19T10:00:00+03:00")
+  );
+  assert.equal(fetchAllCalls.length, 1);
+  assert.equal(digest.categories[0].items.length, 1);
+  assert.equal(digest.categories[0].items[0].title, "Fallback survived");
+  assert.equal(digest.errors.length, 1);
+  assert.equal(digest.errors[0].includes("super_secret_query"), false);
+  assert.equal(digest.errors[0].includes("?[REDACTED]"), true);
+});
+
 test("formatWeekendNewsDigest escapes HTML/URLs, handles empty categories, and formats Turkish clickable links", () => {
-  const { context } = createNewsGasContext({ files: ALL_GAS_FILES });
+  const { context } = createGasContext({ files: ALL_GAS_FILES });
 
   const html = context.formatWeekendNewsDigest({
     dateLabel: "Cumartesi, 19 Aralık 2026",
@@ -694,7 +380,7 @@ test("testWeekendNewsNow and sendWeekendNewsDigest deliver multi-chunk Telegram 
     return `<rss version="2.0"><channel>${items}</channel></rss>`;
   };
 
-  const { context } = createNewsGasContext({
+  const { context } = createGasContext({
     files: ALL_GAS_FILES,
     properties: { NEWS_FEEDS_JSON: JSON.stringify(customFeeds) },
     fetchHandler(url, options) {
@@ -704,7 +390,10 @@ test("testWeekendNewsNow and sendWeekendNewsDigest deliver multi-chunk Telegram 
       }
       if (url.startsWith("https://api.telegram.org/")) {
         sentChunks.push(JSON.parse(options.payload).text);
-        return { status: 200, body: { ok: true, result: { message_id: sentChunks.length } } };
+        return {
+          status: 200,
+          body: { ok: true, result: { message_id: sentChunks.length } },
+        };
       }
       throw new Error(`Unexpected URL: ${url}`);
     },
@@ -717,7 +406,6 @@ test("testWeekendNewsNow and sendWeekendNewsDigest deliver multi-chunk Telegram 
 
   for (const chunk of sentChunks) {
     assert.equal(chunk.length <= 4000, true);
-    // Verify no unclosed <b> or <a> tags inside any chunk.
     assert.equal(
       (chunk.match(/<b>/g) || []).length,
       (chunk.match(/<\/b>/g) || []).length

@@ -17,9 +17,12 @@ A minimalist, zero-cost **Personal Context Operating System** built around a 4-l
 - **Google Drive Shared Hub (`googleDrive.jarvisRootFolderId`):**
   - Centralized cloud root (`Jarvis/`) indexing `Study/` course folders (`courseFolders`) and non-study domain folders (`domainFolders`, e.g., `Travel`, `Personal`, `Inbox`) in `config/jarvis-config.json` for zero-URL auto-discovery across workflows.
 - **24/7 Cloud Morning Briefing (`cloud/morning-briefing/`):**
-  - Runs on Google Apps Script (`Europe/Istanbul`, zero server cost) using a strictly **read-only** Notion integration, primary Google Calendar, and Telegram Bot API.
-  - Daily `08:00` morning briefing (Calendar + today/overdue tasks + open weekly goals + due `Kendime Notlar` reminders) and Sunday `20:00` AI-driven weekly closure reminder.
-  - Independent `try/catch` fault isolation per source and secret redaction on errors.
+  - Runs on Google Apps Script (`Europe/Istanbul`, zero server cost) using strictly **read-only** Notion, Google Calendar, Gmail (`gmail.readonly`), optional Linear GraphQL, public RSS/Atom feeds, and Telegram Bot API.
+  - **Daily `08:00` Morning Briefing:** Primary Google Calendar + today/overdue Notion tasks + open weekly goals (7-day horizon, deduplicated) + optional Linear due/overdue assigned issues + unread urgent Gmail summary + due `Kendime Notlar` reminders.
+  - **15-Minute Urgent Gmail Alerts:** Instant Telegram notifications for VIP senders, bilingual Turkish/English urgent keywords, and starred unread threads (with VIP/starred `List-Unsubscribe` bypass, commit-after-send deduplication, and `LockService` guard).
+  - **Saturday `10:00` Weekend News Digest:** Zero-cost 5-category RSS/Atom digest (`Teknoloji & AI`, `Ekonomi`, `Türkiye Gündemi`, `Dünya Siyaseti`, `Bilim`) with concurrent `UrlFetchApp.fetchAll`, round-robin source diversity, and Jaccard deduplication.
+  - **Sunday `20:00` Weekly Closure Prompt:** Triggers the Antigravity agent-driven weekly review.
+  - Independent `try/catch` fault isolation per source, HTML-safe chunking, and strict secret redaction on errors.
 
 ## Repository Layout
 
@@ -33,6 +36,8 @@ A minimalist, zero-cost **Personal Context Operating System** built around a 4-l
 │   ├── daily-weekly-planner/
 │   └── gemini-sync/
 ├── cloud/morning-briefing/           # Google Apps Script modules + SETUP.md
+├── tests/morning-briefing/           # Node.js VM unit test suite (`node --test`)
+├── .github/workflows/test.yml        # GitHub Actions CI for GAS unit tests
 ├── docs/multi-ai-setup.md            # Claude Chat, Claude Code isolation & Gemini guide
 ├── exports/.gitkeep                  # Generated exports/gemini-profile.md (gitignored)
 └── study/.gitkeep                    # Drop-in study materials (binary decks gitignored)
@@ -50,8 +55,13 @@ A minimalist, zero-cost **Personal Context Operating System** built around a 4-l
 3. **Connect Multi-AI Surfaces Safely:**
    Follow [`docs/multi-ai-setup.md`](docs/multi-ai-setup.md) to connect Claude Chat App, attach `Jarvis-Gemini-Profile` to Gemini App, and audit strict Claude Code isolation (`ENABLE_CLAUDEAI_MCP_SERVERS=false`).
 
+4. **Run Local Cloud Unit Tests (Optional):**
+   ```bash
+   node --test tests/morning-briefing/*.test.mjs
+   ```
+
 ## Security & Privacy Model
 
-- **Zero Secrets in Git:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `NOTION_TOKEN` live exclusively in Google Apps Script `PropertiesService`.
-- **Personal Context Stays Local / Private:** `config/jarvis-config.json`, `exports/gemini-profile.md`, `.env`, and heavy study binaries are gitignored.
+- **Zero Secrets in Git:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTION_TOKEN`, `LINEAR_API_KEY`, and private `GMAIL_ALERT_SENDERS` rules live exclusively in Google Apps Script `PropertiesService`.
+- **Personal Context Stays Local / Private:** `config/jarvis-config.json`, `exports/gemini-profile.md`, `.clasp.json`, `.env`, and heavy study binaries are gitignored.
 - **Claude Code Isolation:** Software engineering tools remain completely decoupled from personal Notion memory.
