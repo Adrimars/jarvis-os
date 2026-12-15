@@ -163,12 +163,40 @@ function formatWeeklyGoalsSection_(tasksSummary) {
     return lines.join("\n");
   }
 
-  const weeklyOpen = Array.isArray(tasksSummary.weeklyOpen)
+  const allWeeklyOpen = Array.isArray(tasksSummary.weeklyOpen)
     ? tasksSummary.weeklyOpen
     : [];
 
-  if (weeklyOpen.length === 0) {
+  if (allWeeklyOpen.length === 0) {
     lines.push("<i>Bu hafta için açık hedef yok.</i>");
+    return lines.join("\n");
+  }
+
+  const priorityTasks = Array.isArray(tasksSummary.priorityTasks)
+    ? tasksSummary.priorityTasks
+    : [].concat(tasksSummary.overdue || [], tasksSummary.dueToday || []);
+  const shownIds = {};
+  for (let i = 0; i < priorityTasks.length; i++) {
+    const id = priorityTasks[i] && priorityTasks[i].id ? String(priorityTasks[i].id) : "";
+    if (id) {
+      shownIds[id] = true;
+    }
+  }
+
+  const weeklyOpen = [];
+  for (let i = 0; i < allWeeklyOpen.length; i++) {
+    const task = allWeeklyOpen[i];
+    const id = task && task.id ? String(task.id) : "";
+    if (id && shownIds[id]) {
+      continue;
+    }
+    weeklyOpen.push(task);
+  }
+
+  if (weeklyOpen.length === 0) {
+    lines.push(
+      "<i>Bu haftanın açık hedefleri yukarıdaki öncelikli görevlerde listelendi.</i>"
+    );
     return lines.join("\n");
   }
 
@@ -192,7 +220,17 @@ function formatWeeklyGoalsSection_(tasksSummary) {
  * @return {string}
  */
 function formatLinearIssueLine_(issue, includeDueDate) {
-  const overdueBadge = issue.isOverdue ? "<b>[Gecikmiş]</b> " : "";
+  const badges = [];
+  if (issue.isOverdue) {
+    badges.push("<b>[Gecikmiş]</b>");
+  }
+  const priorityLabel = issue.priorityLabel
+    ? String(issue.priorityLabel).trim()
+    : "";
+  if (priorityLabel && priorityLabel.toLowerCase() !== "no priority") {
+    badges.push("[" + escapeHtml(priorityLabel) + "]");
+  }
+  const badgePrefix = badges.length > 0 ? badges.join(" ") + " " : "";
   const safeUrl = sanitizeHttpUrl_(issue.url);
   let identifierPart = "";
   if (issue.identifier) {
@@ -214,7 +252,7 @@ function formatLinearIssueLine_(issue, includeDueDate) {
   }
   const suffix = meta.length > 0 ? " <i>(" + meta.join(" · ") + ")</i>" : "";
 
-  return "• " + overdueBadge + identifierPart + escapeHtml(issue.title) + suffix;
+  return "• " + badgePrefix + identifierPart + escapeHtml(issue.title) + suffix;
 }
 
 /**

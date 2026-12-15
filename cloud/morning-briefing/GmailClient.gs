@@ -167,13 +167,17 @@ function matchesVipSender_(sender, vipRules) {
 }
 
 /**
- * Normalizes text for keyword matching, folding Turkish dotless "ı" to "i" so
- * ALL-CAPS Turkish words like "SINAV" match configured keywords like "sınav".
+ * Normalizes text for keyword matching, folding Turkish diacritics and dotless
+ * "ı" to ASCII so ALL-CAPS ("SINAV") and ASCII ("Mulakat") emails match Turkish
+ * keywords ("sınav", "mülakat").
  *
  * @param {string} value
  * @return {string}
  */
 function foldForKeywordMatch_(value) {
+  if (typeof foldTurkishAscii_ === "function") {
+    return foldTurkishAscii_(value);
+  }
   return normalizeMatchText_(value).replace(/\u0131/g, "i");
 }
 
@@ -241,18 +245,24 @@ function findMatchingUrgentKeywords_(subject, scanSnippet, keywords) {
 }
 
 /**
- * Determines whether a thread/message belongs to bulk newsletters, promotions,
- * or social categories that must never trigger urgent alerts.
+ * Returns true if the message carries a List-Unsubscribe header (typical of
+ * bulk newsletters, though some ATS/university portals also emit it).
+ *
+ * @param {Object} message
+ * @return {boolean}
+ */
+function hasListUnsubscribe_(message) {
+  return Boolean(safeGetGmailHeader_(message, "List-Unsubscribe"));
+}
+
+/**
+ * Returns true if a thread/message is categorized under Gmail Promotions or Social.
  *
  * @param {Object} thread
  * @param {Object} message
  * @return {boolean}
  */
-function isBulkOrExcludedGmail_(thread, message) {
-  if (safeGetGmailHeader_(message, "List-Unsubscribe")) {
-    return true;
-  }
-
+function isPromoOrSocialGmail_(thread, message) {
   const gmailLabelsHeader = normalizeMatchText_(
     safeGetGmailHeader_(message, "X-Gmail-Labels")
   );
@@ -280,6 +290,18 @@ function isBulkOrExcludedGmail_(thread, message) {
   }
 
   return false;
+}
+
+/**
+ * Determines whether a thread/message belongs to bulk newsletters, promotions,
+ * or social categories.
+ *
+ * @param {Object} thread
+ * @param {Object} message
+ * @return {boolean}
+ */
+function isBulkOrExcludedGmail_(thread, message) {
+  return hasListUnsubscribe_(message) || isPromoOrSocialGmail_(thread, message);
 }
 
 /**
@@ -389,6 +411,9 @@ function fetchUrgentEmails(config, options) {
     config && Array.isArray(config.gmailAlertKeywords)
       ? config.gmailAlertKeywords
       : DEFAULT_GMAIL_ALERT_KEYWORDS_;
+  const includeImportant = Boolean(
+    config && config.gmailAlertIncludeImportant
+  );
   const timeZone = (config && config.timeZone) || TRT_TIMEZONE;
 
   const urgentEmails = [];
@@ -396,13 +421,27 @@ function fetchUrgentEmails(config, options) {
   for (let i = 0; i < cappedThreads.length; i++) {
     const thread = cappedThreads[i];
     const message = getLatestUnreadMessage_(thread);
-    if (!message || isBulkOrExcludedGmail_(thread, message)) {
+    if (!message) {
       continue;
     }
 
     const rawFrom =
       typeof message.getFrom === "function" ? message.getFrom() : "";
     const sender = parseGmailSender_(rawFrom);
+    const isVip = matchesVipSender_(sender, vipSenders);
+    const isStarred = Boolean(
+      (typeof message.isStarred === "function" && message.isStarred()) ||
+        (thread &&
+          typeof thread.hasStarredMessages === "function" &&
+          thread.hasStarredMessages())
+    );
+
+    // VIP senders and starred messages bypass List-Unsubscribe / bulk filters so
+    // ATS recruiting portals and university announcements are never silently dropped.
+    if (!isVip && !isStarred && isBulkOrExcludedGmail_(thread, message)) {
+      continue;
+    }
+
     const subject = collapseWhitespace_(
       typeof message.getSubject === "function" ? message.getSubject() : ""
     );
@@ -411,21 +450,14 @@ function fetchUrgentEmails(config, options) {
     );
     const scanSnippet = plainBody.slice(0, GMAIL_SNIPPET_SCAN_LENGTH_);
 
-    const isStarred = Boolean(
-      (typeof message.isStarred === "function" && message.isStarred()) ||
-        (thread &&
-          typeof thread.hasStarredMessages === "function" &&
-          thread.hasStarredMessages())
-    );
     const isImportant = Boolean(
-      (thread &&
+      thread &&
         typeof thread.isImportant === "function" &&
-        thread.isImportant()) ||
-        (typeof message.isImportant === "function" && message.isImportant())
+        thread.isImportant()
     );
 
     const reasons = [];
-    if (matchesVipSender_(sender, vipSenders)) {
+    if (isVip) {
       reasons.push("vip");
     }
 
@@ -441,7 +473,7 @@ function fetchUrgentEmails(config, options) {
     if (isStarred) {
       reasons.push("starred");
     }
-    if (isImportant) {
+    if (includeImportant && isImportant) {
       reasons.push("important");
     }
 
@@ -541,14 +573,14 @@ function readAlertedGmailIds_(scriptProps) {
 }
 
 /**
- * Filters out urgent emails whose message IDs were already alerted, and
- * persists new IDs in a bounded ring buffer (ALERTED_GMAIL_IDS, max 100 entries)
- * inside PropertiesService so urgent emails never fire duplicate alerts.
+ * Returns urgent emails whose message IDs have not yet been recorded in
+ * ALERTED_GMAIL_IDS without mutating PropertiesService (safe to commit only
+ * after Telegram delivery succeeds).
  *
  * @param {Array<{id: string}>} emails
  * @return {Array<{id: string}>}
  */
-function filterUnalertedEmails(emails) {
+function findUnalertedEmails(emails) {
   if (!Array.isArray(emails) || emails.length === 0) {
     return [];
   }
@@ -561,8 +593,6 @@ function filterUnalertedEmails(emails) {
   }
 
   const unalerted = [];
-  const nextIds = alertedIds.slice();
-
   for (let i = 0; i < emails.length; i++) {
     const email = emails[i];
     const id = email && email.id ? String(email.id).trim() : "";
@@ -571,16 +601,67 @@ function filterUnalertedEmails(emails) {
     }
     seen[id] = true;
     unalerted.push(email);
-    nextIds.push(id);
   }
 
-  if (unalerted.length > 0 && scriptProps && typeof scriptProps.setProperty === "function") {
-    const bounded =
-      nextIds.length > MAX_ALERTED_GMAIL_IDS_
-        ? nextIds.slice(nextIds.length - MAX_ALERTED_GMAIL_IDS_)
-        : nextIds;
+  return unalerted;
+}
+
+/**
+ * Persists alerted email IDs into the bounded ALERTED_GMAIL_IDS ring buffer
+ * (max 100 entries) inside ScriptProperties.
+ *
+ * @param {Array<{id: string}>} emails
+ * @return {string[]} Updated ring buffer.
+ */
+function recordAlertedEmails(emails) {
+  const scriptProps = PropertiesService.getScriptProperties();
+  const alertedIds = readAlertedGmailIds_(scriptProps);
+  if (!Array.isArray(emails) || emails.length === 0) {
+    return alertedIds;
+  }
+
+  const seen = {};
+  for (let i = 0; i < alertedIds.length; i++) {
+    seen[alertedIds[i]] = true;
+  }
+
+  const nextIds = alertedIds.slice();
+  let added = 0;
+  for (let i = 0; i < emails.length; i++) {
+    const email = emails[i];
+    const id = email && email.id ? String(email.id).trim() : "";
+    if (!id || seen[id]) {
+      continue;
+    }
+    seen[id] = true;
+    nextIds.push(id);
+    added++;
+  }
+
+  const bounded =
+    nextIds.length > MAX_ALERTED_GMAIL_IDS_
+      ? nextIds.slice(nextIds.length - MAX_ALERTED_GMAIL_IDS_)
+      : nextIds;
+
+  if (added > 0 && scriptProps && typeof scriptProps.setProperty === "function") {
     scriptProps.setProperty(ALERTED_GMAIL_IDS_KEY_, JSON.stringify(bounded));
   }
 
+  return bounded;
+}
+
+/**
+ * Filters out urgent emails whose message IDs were already alerted, and
+ * persists new IDs in a bounded ring buffer (ALERTED_GMAIL_IDS, max 100 entries)
+ * inside PropertiesService so urgent emails never fire duplicate alerts.
+ *
+ * @param {Array<{id: string}>} emails
+ * @return {Array<{id: string}>}
+ */
+function filterUnalertedEmails(emails) {
+  const unalerted = findUnalertedEmails(emails);
+  if (unalerted.length > 0) {
+    recordAlertedEmails(unalerted);
+  }
   return unalerted;
 }

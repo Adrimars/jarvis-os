@@ -8,6 +8,7 @@
 
 const NOTION_API_BASE_URL_ = "https://api.notion.com/v1";
 const NOTION_MAX_QUERY_PAGES_ = 25;
+const WEEKLY_GOALS_HORIZON_DAYS_ = 7;
 
 const PRIORITY_RANK_ = {
   Yüksek: 1,
@@ -274,7 +275,15 @@ function compareTasks_(a, b) {
  * }}
  */
 function fetchTasksSummary(config, todayIso) {
-  const endOfTodayTrt = todayIso + "T23:59:59+03:00";
+  const trtOffset =
+    typeof getTrtOffsetString_ === "function"
+      ? getTrtOffsetString_()
+      : "+03:00";
+  const endOfTodayTrt = todayIso + "T23:59:59" + trtOffset;
+  const weeklyHorizonIso =
+    typeof addDaysToIsoDate === "function"
+      ? addDaysToIsoDate(todayIso, WEEKLY_GOALS_HORIZON_DAYS_)
+      : "";
   const filterPayload = {
     and: [
       { property: "Status", select: { does_not_equal: "Tamamlandı" } },
@@ -334,7 +343,7 @@ function fetchTasksSummary(config, todayIso) {
       dueToday.push(task);
     }
 
-    if (scope === "Haftalık") {
+    if (scope === "Haftalık" && (!dueDate || !weeklyHorizonIso || dueDate <= weeklyHorizonIso)) {
       weeklyOpen.push(task);
     }
   }
@@ -360,7 +369,11 @@ function fetchTasksSummary(config, todayIso) {
  * @return {Array<Object>} Due notes sorted by Remind Date ascending.
  */
 function fetchDueNotes(config, todayIso) {
-  const endOfTodayTrt = todayIso + "T23:59:59+03:00";
+  const trtOffset =
+    typeof getTrtOffsetString_ === "function"
+      ? getTrtOffsetString_()
+      : "+03:00";
+  const endOfTodayTrt = todayIso + "T23:59:59" + trtOffset;
   const filterPayload = {
     and: [
       { property: "Status", select: { equals: "Aktif" } },

@@ -66,6 +66,7 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, ur
 
    *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `LinearClient`, `GmailClient`, `CalendarClient`, `NewsClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
 5. Click **Save** (`Ctrl+S`).
+   - *(Optional CLI alternative — `clasp`):* If you prefer one-command deploys instead of manual copy-paste, install `@google/clasp`, run `clasp login`, create a gitignored `.clasp.json` pointing `rootDir` to `cloud/morning-briefing` with your Apps Script `scriptId`, and run `clasp push` whenever `.gs` files change.
 
 ---
 
@@ -93,15 +94,17 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, ur
 
    *(If `LINEAR_API_KEY` is omitted or blank, Linear is skipped cleanly and the rest of the morning briefing runs normally.)*
 
-4. *(Optional — Gmail Urgent Alerts & Morning Unread Summary)* Gmail runs strictly read-only via `https://www.googleapis.com/auth/gmail.readonly` (it never sends, archives, or marks messages as read) and automatically excludes bulk newsletters (`List-Unsubscribe`), `category:promotions`, and `category:social`. Add any of these optional properties in **Project Settings → Script Properties**:
+4. *(Optional — Gmail Urgent Alerts & Morning Unread Summary)* Gmail runs strictly read-only via `https://www.googleapis.com/auth/gmail.readonly` (it never sends, archives, or marks messages as read) and excludes bulk newsletters (`List-Unsubscribe`), `category:promotions`, and `category:social` for non-VIP, non-starred messages. **VIP senders and starred messages bypass `List-Unsubscribe`** so recruiting/ATS portals and university announcement systems are never silently dropped. Add any of these optional properties in **Project Settings → Script Properties**:
 
 | Property Key | Value Source |
 | :--- | :--- |
+| `GMAIL_ALERT_ENABLED` | Optional boolean (`true` or `false`; default: `true`). Set `false` to skip Gmail in both `08:00` briefings and triggers |
 | `GMAIL_ALERT_SENDERS` | Comma-separated private VIP email addresses or domains (e.g. `advisor@university.edu, careers.example.com`) |
-| `GMAIL_ALERT_KEYWORDS` | Optional comma-separated urgent terms; defaults to `internship,staj,interview,mülakat,deadline,exam,sınav,acil,urgent` when omitted or blank |
+| `GMAIL_ALERT_KEYWORDS` | Optional comma-separated urgent terms (Turkish diacritic- and ASCII-tolerant); defaults to `internship,staj,interview,mülakat,deadline,exam,sınav,acil,urgent` when omitted or blank |
+| `GMAIL_ALERT_INCLUDE_IMPORTANT` | Optional boolean (`true` or `false`; default: `false`). Keep `false` to avoid noise from Gmail's automatic importance ML label; set `true` to alert on all `is:important` unread threads |
 | `GMAIL_ALERT_INTERVAL_MINUTES` | Optional trigger interval in minutes (`1`, `5`, `10`, `15`, or `30`; default: `15`) |
 
-   *(Setting `GMAIL_ALERT_KEYWORDS` replaces the default list, so include any default terms you still want to match. `GmailClient.gs` also auto-manages a bounded `ALERTED_GMAIL_IDS` property of up to 100 message IDs to prevent duplicate Telegram pings. After changing `GMAIL_ALERT_INTERVAL_MINUTES`, re-run `setupTriggers()`.)*
+   *(Setting `GMAIL_ALERT_KEYWORDS` replaces the default list, so include any default terms you still want to match. `GmailClient.gs` also auto-manages a bounded `ALERTED_GMAIL_IDS` property of up to 100 message IDs — committed only after Telegram delivery succeeds — to prevent duplicate Telegram pings. After changing `GMAIL_ALERT_ENABLED` or `GMAIL_ALERT_INTERVAL_MINUTES`, re-run `setupTriggers()`.)*
 
 5. *(Optional — Weekend News Digest Feed Overrides)* The Saturday `10:00` TRT digest uses curated zero-cost public RSS/Atom feeds out of the box across all 5 categories (`Teknoloji & AI`, `Ekonomi`, `Türkiye Gündemi`, `Dünya Siyaseti`, `Bilim`) with zero API keys required. To override specific categories, optionally set:
 
@@ -124,7 +127,7 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, ur
    - If you are upgrading an existing Apps Script project from Phase 2, adding `https://www.googleapis.com/auth/gmail.readonly` in `appsscript.json` will prompt a one-time OAuth re-authorization for read-only Gmail access.
    - If Google shows "Google hasn't verified this app" (standard for personal Apps Script projects), click **Advanced** → **Go to Jarvis OS Morning Briefing (unsafe)** → **Allow**.
    - Verify the requested scopes match our minimal manifest: read-only Google Calendar, read-only Gmail (`gmail.readonly`), external URL requests, and Apps Script triggers.
-4. Open the **Triggers** (alarm clock icon on the left sidebar) and confirm **exactly 4 active time-driven triggers**:
+4. Open the **Triggers** (alarm clock icon on the left sidebar) and confirm **exactly 4 active time-driven triggers** (or **3** if `GMAIL_ALERT_ENABLED=false`):
    - `sendMorningBriefing` — Day timer, `08:00` (`Europe/Istanbul`)
    - `sendWeeklyReviewPrompt` — Week timer, every **Sunday** at `20:00` (`Europe/Istanbul`)
    - `checkUrgentEmails` — Minutes timer, every `15` minutes (or configured `GMAIL_ALERT_INTERVAL_MINUTES`)

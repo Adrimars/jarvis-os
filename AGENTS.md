@@ -13,7 +13,8 @@ Always read [`config/jarvis-config.json`](config/jarvis-config.json) (gitignored
 | `.agents/skills/` | Modular Antigravity skills (`study-tutor`, `memory-keeper`, `daily-weekly-planner`, `gemini-sync`) |
 | `study/` | Local drop-in study materials (binary decks gitignored; Markdown notes trackable) |
 | `exports/` | Generated portable outputs, including `exports/gemini-profile.md` |
-| `cloud/morning-briefing/` | Google Apps Script source for the 24/7 Telegram morning briefing and Sunday review prompt |
+| `cloud/morning-briefing/` | Google Apps Script source for the 24/7 Telegram morning briefing, urgent Gmail alerts, weekend news digest, and Sunday review prompt |
+| `tests/morning-briefing/` | Node.js `vm` unit tests for the Google Apps Script modules (`node --test`) |
 | `docs/` | Setup runbooks for multi-AI surfaces |
 
 ### Shared Google Drive Hub (`googleDrive.jarvisRootFolderId`)
@@ -63,7 +64,7 @@ Load the matching skill whenever the user's request falls into one of these work
 | :--- | :--- | :--- |
 | Study a slide deck, PDF, local file, Google Drive file, or course topic; log study progress | `study-tutor` | [`.agents/skills/study-tutor/SKILL.md`](.agents/skills/study-tutor/SKILL.md) |
 | Update `1. Core Identity` or `2. Now`, run the 30-day archival sweep, or run/resume the 5-Module Discovery Interview | `memory-keeper` | [`.agents/skills/memory-keeper/SKILL.md`](.agents/skills/memory-keeper/SKILL.md) |
-| Daily check-in, today's plan, Google Calendar check, `Kendime Notlar` triage, weekly planning, or Sunday weekly review | `daily-weekly-planner` | [`.agents/skills/daily-weekly-planner/SKILL.md`](.agents/skills/daily-weekly-planner/SKILL.md) |
+| Daily check-in, today's plan, Google Calendar / Linear / urgent Gmail check, `Kendime Notlar` triage, weekly planning, or Sunday weekly review | `daily-weekly-planner` | [`.agents/skills/daily-weekly-planner/SKILL.md`](.agents/skills/daily-weekly-planner/SKILL.md) |
 | Generate or refresh the compact 1-page Turkish Gemini profile (`exports/gemini-profile.md` + Google Drive `Jarvis-Gemini-Profile`) | `gemini-sync` | [`.agents/skills/gemini-sync/SKILL.md`](.agents/skills/gemini-sync/SKILL.md) |
 
 ## Extensibility Convention
@@ -76,7 +77,7 @@ Add new life domains (e.g., Finance, Fitness Log, Book Notes) without breaking m
 
 ## Security & Isolation Guardrails
 
-- **Zero Secrets in Repo:** Store `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTION_TOKEN`, and all API secrets exclusively in Google Apps Script `PropertiesService` (`ScriptProperties`). Keep secrets out of `config/jarvis-config.json`, `AGENTS.md`, skills, `.gs` files, and Git history.
+- **Zero Secrets in Repo:** Store `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTION_TOKEN`, `LINEAR_API_KEY`, private `GMAIL_ALERT_SENDERS`, and all API secrets exclusively in Google Apps Script `PropertiesService` (`ScriptProperties`). Keep secrets out of `config/jarvis-config.json`, `AGENTS.md`, skills, `.gs` files, and Git history.
 - **Strict Claude Code Isolation:** Keep Notion MCP and all `Jarvis OS` personal context completely isolated from Claude Code (`~/.claude/`, `~/.claude.json`, `.mcp.json`, and software engineering repositories). Software development stays strictly separate from personal memory.
 - **Least-Privilege Notion Sharing:** Share only the `Jarvis OS` root page with authorized surfaces (Antigravity Notion MCP, Claude Chat App official Notion connector, and the read-only Google Apps Script integration). Never modify legacy Notion pages outside `Jarvis OS`.
 - **Read-Only Cloud Briefing:** The Google Apps Script Notion integration is strictly read-only; due `4. Kendime Notlar` reminders repeat in the 08:00 TRT Telegram briefing until the user triages them interactively in Notion, Antigravity, or Claude Chat.

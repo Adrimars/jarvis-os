@@ -9,8 +9,100 @@ const TELEGRAM_API_BASE_URL_ = "https://api.telegram.org";
 const TELEGRAM_DEFAULT_MAX_LENGTH_ = 4000;
 
 /**
+ * Tracks unclosed Telegram HTML tags in a text fragment.
+ *
+ * @param {string} fragment
+ * @return {Array<{name: string, openTag: string}>}
+ */
+function collectOpenHtmlTags_(fragment) {
+  const stack = [];
+  const tagRegex = /<(\/?)([a-zA-Z0-9]+)(?:\s[^>]*)?>/g;
+  let match;
+
+  while ((match = tagRegex.exec(fragment)) !== null) {
+    const isClosing = match[1] === "/";
+    const tagName = match[2].toLowerCase();
+    if (!isClosing) {
+      stack.push({ name: tagName, openTag: match[0] });
+    } else {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].name === tagName) {
+          stack.splice(i, 1);
+          break;
+        }
+      }
+    }
+  }
+
+  return stack;
+}
+
+/**
+ * Builds closing tags in reverse order for an open tag stack.
+ *
+ * @param {Array<{name: string, openTag: string}>} stack
+ * @return {string}
+ */
+function buildClosingHtmlTags_(stack) {
+  let out = "";
+  for (let i = stack.length - 1; i >= 0; i--) {
+    out += "</" + stack[i].name + ">";
+  }
+  return out;
+}
+
+/**
+ * Builds reopening tags in original nesting order for an open tag stack.
+ *
+ * @param {Array<{name: string, openTag: string}>} stack
+ * @return {string}
+ */
+function buildOpeningHtmlTags_(stack) {
+  let out = "";
+  for (let i = 0; i < stack.length; i++) {
+    out += stack[i].openTag;
+  }
+  return out;
+}
+
+/**
+ * Computes a safe split index <= targetMax that avoids breaking inside an HTML
+ * tag (<...>) or entity (&...;).
+ *
+ * @param {string} text
+ * @param {number} targetMax
+ * @param {number} minIndex
+ * @return {number}
+ */
+function findSafeHtmlCutIndex_(text, targetMax, minIndex) {
+  let cut = text.lastIndexOf(" ", targetMax);
+  if (cut <= minIndex) {
+    cut = targetMax;
+  }
+
+  const candidate = text.slice(0, cut);
+  const lastOpenTag = candidate.lastIndexOf("<");
+  const lastCloseTag = candidate.lastIndexOf(">");
+  if (lastOpenTag > lastCloseTag && lastOpenTag > minIndex) {
+    cut = lastOpenTag;
+  } else {
+    const lastAmp = candidate.lastIndexOf("&");
+    const lastSemi = candidate.lastIndexOf(";");
+    if (lastAmp > lastSemi && lastAmp > minIndex && cut - lastAmp <= 10) {
+      cut = lastAmp;
+    }
+  }
+
+  if (cut <= minIndex) {
+    cut = Math.min(text.length, Math.max(targetMax, minIndex + 1));
+  }
+  return cut;
+}
+
+/**
  * Splits an oversized single line into pieces of at most maxLength characters,
- * preferring whitespace boundaries and avoiding breaks inside HTML entities.
+ * preferring whitespace boundaries, avoiding breaks inside HTML tags/entities,
+ * and closing/reopening active inline HTML tags across chunk boundaries.
  *
  * @param {string} line
  * @param {number} maxLength
@@ -19,36 +111,50 @@ const TELEGRAM_DEFAULT_MAX_LENGTH_ = 4000;
 function splitOversizedLine_(line, maxLength) {
   const pieces = [];
   let remaining = line;
+  let reopenPrefixLength = 0;
 
   while (remaining.length > maxLength) {
-    let cut = remaining.lastIndexOf(" ", maxLength);
-    if (cut <= 0) {
-      cut = maxLength;
-    }
+    let targetMax = maxLength;
+    let cut = findSafeHtmlCutIndex_(remaining, targetMax, reopenPrefixLength);
+    let candidate = remaining.slice(0, cut);
+    let openTags = collectOpenHtmlTags_(candidate);
+    let closingSuffix = buildClosingHtmlTags_(openTags);
 
-    // Avoid splitting inside an HTML tag (<...>) or entity (&...;).
-    const candidate = remaining.slice(0, cut);
-    const lastOpenTag = candidate.lastIndexOf("<");
-    const lastCloseTag = candidate.lastIndexOf(">");
-    if (lastOpenTag > lastCloseTag && lastOpenTag > 0) {
-      cut = lastOpenTag;
-    } else {
-      const lastAmp = candidate.lastIndexOf("&");
-      const lastSemi = candidate.lastIndexOf(";");
-      if (lastAmp > lastSemi && lastAmp > 0 && cut - lastAmp <= 10) {
-        cut = lastAmp;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (candidate.length + closingSuffix.length <= maxLength) {
+        break;
       }
+      targetMax = maxLength - closingSuffix.length;
+      if (targetMax <= reopenPrefixLength) {
+        break;
+      }
+      cut = findSafeHtmlCutIndex_(remaining, targetMax, reopenPrefixLength);
+      candidate = remaining.slice(0, cut);
+      openTags = collectOpenHtmlTags_(candidate);
+      closingSuffix = buildClosingHtmlTags_(openTags);
     }
 
-    if (cut <= 0) {
-      cut = maxLength;
-    }
-
-    const piece = remaining.slice(0, cut).trimEnd();
+    const piece = candidate.trimEnd() + closingSuffix;
     if (piece.length > 0) {
       pieces.push(piece);
     }
-    remaining = remaining.slice(cut).trimStart();
+
+    const tail = remaining.slice(cut).trimStart();
+    if (!tail || tail === closingSuffix) {
+      remaining = "";
+      break;
+    }
+
+    const reopenPrefix = buildOpeningHtmlTags_(openTags);
+    reopenPrefixLength = reopenPrefix.length;
+    remaining = reopenPrefix + tail;
+
+    // Guard against pathological tiny maxLength smaller than open tag prefix.
+    if (reopenPrefixLength >= maxLength) {
+      pieces.push(remaining);
+      remaining = "";
+      break;
+    }
   }
 
   if (remaining.length > 0) {
@@ -124,6 +230,22 @@ function chunkTelegramMessage(htmlText, maxLength) {
 }
 
 /**
+ * Strips the Telegram Bot API token from any error string or URL so credentials
+ * never leak to Stackdriver logs, trigger failure emails, or Telegram footers.
+ *
+ * @param {*} rawText
+ * @param {string=} token
+ * @return {string}
+ */
+function redactTelegramBotToken_(rawText, token) {
+  let sanitized = String(rawText || "");
+  if (token) {
+    sanitized = sanitized.split(token).join("[REDACTED]");
+  }
+  return sanitized.replace(/\/bot[^/\s]+/gi, "/bot[REDACTED]");
+}
+
+/**
  * Extracts a safe error description from a Telegram Bot API response body.
  *
  * @param {string} rawBody
@@ -171,12 +293,28 @@ function sendTelegramMessage(config, htmlText) {
       disable_web_page_preview: true,
     };
 
-    const response = UrlFetchApp.fetch(url, {
-      method: "post",
-      contentType: "application/json",
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true,
-    });
+    let response;
+    try {
+      response = UrlFetchApp.fetch(url, {
+        method: "post",
+        contentType: "application/json",
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true,
+      });
+    } catch (err) {
+      const safeErr = redactTelegramBotToken_(
+        err && err.message ? err.message : String(err),
+        token
+      );
+      throw new Error(
+        "Telegram sendMessage network error on chunk " +
+          (i + 1) +
+          "/" +
+          chunks.length +
+          ": " +
+          safeErr
+      );
+    }
 
     const statusCode = response.getResponseCode();
     const rawBody = response.getContentText() || "";
@@ -189,7 +327,10 @@ function sendTelegramMessage(config, htmlText) {
     }
 
     if (statusCode !== 200 || !parsed || parsed.ok !== true) {
-      const detail = extractTelegramErrorDetail_(rawBody);
+      const detail = redactTelegramBotToken_(
+        extractTelegramErrorDetail_(rawBody),
+        token
+      );
       throw new Error(
         "Telegram sendMessage failed on chunk " +
           (i + 1) +
