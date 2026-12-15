@@ -45,9 +45,13 @@ Run these two lookups after calibration (or in parallel once the source path is 
 - **Local files (`study/` or any user-specified path):**
   - Read PDFs, images, Markdown, and text files directly with `read_file`.
   - For `.pptx` or `.docx` files that cannot be read directly as text, extract slide/paragraph text read-only via a short local Python script (e.g., inspecting `ppt/slides/slide*.xml` or `word/document.xml` via `zipfile` + `xml.etree.ElementTree`) without altering the source file.
-- **Google Drive files or folders:** Use the installed `gdrive` skill/CLI to locate, read, or export the target presentation/PDF/doc to a temporary local path or Markdown text.
+- **Google Drive files or folders (Auto-Discovery First):**
+  - Read `googleDrive.jarvisRootFolderId`, `googleDrive.studyFolderId`, `googleDrive.courseFolders`, and `googleDrive.domainFolders` from [`config/jarvis-config.json`](../../../config/jarvis-config.json). Never ask the user to paste a Drive URL when a course or deck name is given.
+  - **Discover:** Look up the target course folder ID in `googleDrive.courseFolders` (or list `googleDrive.studyFolderId` / `googleDrive.domainFolders.Inbox` via `gdrive readonly ls <folderId> --max 0 --json`, `gdrive readonly tree <jarvisRootFolderId>`, or `gdrive readonly search --parent-id <folderId> --name-contains "<keyword>" --json`). Always pass `--max 0` (or an explicit `--max`) on `gdrive readonly ls` because the CLI defaults to 20 items per listing.
+  - **Download / Export & Clean Up:** Download binary decks/PDFs to your conversation scratch directory (`<Artifact Directory>/scratch/<filename>`) via `gdrive readonly download <fileId> --out "<path>"` — or export native Google Slides/Docs via `gdrive readonly export <fileId> "<path>" --format pdf` (or `--format md` for Docs). Read via `read_file` (or Python XML extraction for `.pptx`/`.docx`), and delete temporary scratch files once extracted or when the session ends.
+  - **File Chat-Shared or `Inbox` Materials:** When the user drops a study file in chat or has unfiled decks in `googleDrive.domainFolders.Inbox`, confirm any ambiguous course mapping first, then upload via `gdrive mutate upload "<localPath>" --parent <courseFolderId>` or move via `gdrive mutate mv <fileId> <courseFolderId>`. Resolve the shareable web link via `gdrive readonly url <fileId>` if logging to `5. Study Hub`.
 - **Notion pages:** Fetch directly via Notion MCP (`notion-fetch`).
-- If the user did not specify a source file or topic clearly, ask which file, Drive link, or topic to load.
+- If no local path, Drive match, or topic was provided, ask which file, course folder, or topic to load.
 
 ### 2.2 Learner Profile (Layer 0 + Layer 1)
 - Read [`config/jarvis-config.json`](../../../config/jarvis-config.json) for `notion.pages.coreIdentity.pageId` and `notion.pages.now.pageId`.
@@ -104,7 +108,7 @@ When the study session concludes or pauses at a natural checkpoint, offer both f
    - Optionally append concise Turkish key takeaways and weak points to the Study Hub page body.
 
 2. **Export Study Guide (Optional):**
-   - Offer to save a structured Turkish Markdown study guide under `study/` (e.g., `study/<course>-<topic>-notes.md`) and/or upload it to Google Drive via the `gdrive` skill.
+   - Offer to save a structured Turkish Markdown study guide under `study/` (e.g., `study/<course>-<topic>-notes.md`) and/or upload it directly into the course's Drive folder (`googleDrive.courseFolders`) via `gdrive mutate upload "<localPath>" --parent <courseFolderId>`.
 
 ## Completion Criteria
 
