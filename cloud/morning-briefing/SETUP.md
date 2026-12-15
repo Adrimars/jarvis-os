@@ -2,7 +2,7 @@
 
 This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and Sunday Weekly Review Prompt using **Google Apps Script** (`Europe/Istanbul`), a **read-only Notion Internal Integration**, and the **Telegram Bot API**.
 
-> **Security Rule:** Never paste `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, or `NOTION_TOKEN` into any file inside this repository or Git history. All secrets live exclusively in Google Apps Script **Project Settings → Script Properties**.
+> **Security Rule:** Never paste `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTION_TOKEN`, or `LINEAR_API_KEY` into any file inside this repository or Git history. All secrets live exclusively in Google Apps Script **Project Settings → Script Properties**.
 
 ---
 
@@ -49,19 +49,20 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and
 3. Enable the manifest file:
    - Click **Project Settings** (gear icon on the left sidebar).
    - Check **"Show `appsscript.json` manifest file in editor"**.
-4. Return to the **Editor** (`<>`) tab, delete the default `Code.gs` content (or rename `Code.gs` to `Main.gs`), and create/paste all **7 files** from `cloud/morning-briefing/`:
+4. Return to the **Editor** (`<>`) tab, delete the default `Code.gs` content (or rename `Code.gs` to `Main.gs`), and create/paste all **8 files** from `cloud/morning-briefing/`:
 
 | Apps Script File | Local Source File |
 | :--- | :--- |
 | `appsscript.json` | `cloud/morning-briefing/appsscript.json` |
 | `Config.gs` | `cloud/morning-briefing/Config.gs` |
 | `NotionClient.gs` | `cloud/morning-briefing/NotionClient.gs` |
+| `LinearClient.gs` | `cloud/morning-briefing/LinearClient.gs` |
 | `CalendarClient.gs` | `cloud/morning-briefing/CalendarClient.gs` |
 | `Formatter.gs` | `cloud/morning-briefing/Formatter.gs` |
 | `TelegramClient.gs` | `cloud/morning-briefing/TelegramClient.gs` |
 | `Main.gs` | `cloud/morning-briefing/Main.gs` |
 
-   *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `CalendarClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
+   *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `LinearClient`, `CalendarClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
 5. Click **Save** (`Ctrl+S`).
 
 ---
@@ -79,7 +80,18 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing and
 | `NOTION_TASKS_DB_ID` | `notion.databases.tasksWeeklyTracker.databaseId` in `config/jarvis-config.json` |
 | `NOTION_NOTES_DB_ID` | `notion.databases.kendimeNotlar.databaseId` in `config/jarvis-config.json` |
 
-3. Click **Save script properties**.
+3. *(Optional — Linear Integration)* To include your assigned due/overdue Linear issues in the `08:00` morning briefing:
+   - In Linear, open **Settings → Security & Access → Personal API keys** (or **Account → API**) and click **New API key** (read-only briefing usage; never commit the key).
+   - Add these optional properties in **Project Settings → Script Properties**:
+
+| Property Key | Value Source |
+| :--- | :--- |
+| `LINEAR_API_KEY` | Linear Personal API Key (`lin_api_...`) |
+| `LINEAR_LOOKAHEAD_DAYS` | Optional integer days ahead to include (default: `3`) |
+
+   *(If `LINEAR_API_KEY` is omitted or blank, Linear is skipped cleanly and the rest of the morning briefing runs normally.)*
+
+4. Click **Save script properties**.
 
 ---
 
@@ -117,4 +129,5 @@ Confirm that a failure in one data source never suppresses the rest of your morn
 - **`Notion API query failed (HTTP 404)`**: Either the database UUID is wrong (`databaseId` vs `dataSourceId` — always use `databaseId` without `collection://`) or `Jarvis Briefing Reader` is not connected to the `Jarvis OS` root page.
 - **`Notion API query failed (HTTP 401)`**: Verify `NOTION_TOKEN` has no extra characters and belongs to the active `Jarvis Briefing Reader` integration.
 - **`Telegram sendMessage failed (HTTP 400): chat not found`**: Make sure you sent `/start` to your bot from the Telegram account matching `TELEGRAM_CHAT_ID`.
+- **`Linear API query failed (HTTP 401)`**: Verify `LINEAR_API_KEY` is a valid Linear Personal API Key (`lin_api_...`) with no extra spaces or `"Bearer "` prefix.
 - **Duplicate briefings**: Re-run `setupTriggers()` once — it automatically deletes old triggers for both handlers before creating the exact 2 triggers.

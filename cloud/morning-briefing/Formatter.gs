@@ -24,6 +24,20 @@ function escapeHtml(text) {
 }
 
 /**
+ * Validates that a URL uses http(s) and escapes HTML attribute characters.
+ *
+ * @param {string} url
+ * @return {string} Safe escaped URL, or "" if invalid/unsupported scheme.
+ */
+function sanitizeHttpUrl_(url) {
+  const trimmed = url ? String(url).trim() : "";
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "";
+  }
+  return escapeHtml(trimmed).replace(/"/g, "&quot;");
+}
+
+/**
  * Formats an ISO date ("YYYY-MM-DD") into Turkish "DD.MM.YYYY" format.
  *
  * @param {string} isoDate
@@ -171,6 +185,130 @@ function formatWeeklyGoalsSection_(tasksSummary) {
 }
 
 /**
+ * Formats a single Linear issue line with optional overdue badge and metadata.
+ *
+ * @param {Object} issue
+ * @param {boolean} includeDueDate
+ * @return {string}
+ */
+function formatLinearIssueLine_(issue, includeDueDate) {
+  const overdueBadge = issue.isOverdue ? "<b>[Gecikmiş]</b> " : "";
+  const safeUrl = sanitizeHttpUrl_(issue.url);
+  let identifierPart = "";
+  if (issue.identifier) {
+    const escapedId = escapeHtml(issue.identifier);
+    identifierPart = safeUrl
+      ? '<a href="' + safeUrl + '"><b>' + escapedId + "</b></a> — "
+      : "<b>" + escapedId + "</b> — ";
+  }
+
+  const meta = [];
+  if (issue.team) {
+    meta.push(escapeHtml(issue.team));
+  }
+  if (issue.state) {
+    meta.push(escapeHtml(issue.state));
+  }
+  if (includeDueDate && issue.dueDate) {
+    meta.push(escapeHtml(formatTurkishShortDate_(issue.dueDate)));
+  }
+  const suffix = meta.length > 0 ? " <i>(" + meta.join(" · ") + ")</i>" : "";
+
+  return "• " + overdueBadge + identifierPart + escapeHtml(issue.title) + suffix;
+}
+
+/**
+ * Formats an upcoming Linear day group header with optional Bugün/Yarın label.
+ *
+ * @param {string} dueDate
+ * @param {string=} todayIso
+ * @param {string=} tomorrowIso
+ * @return {string}
+ */
+function formatLinearDayHeader_(dueDate, todayIso, tomorrowIso) {
+  if (!dueDate) {
+    return "<b>Tarihsiz</b>";
+  }
+  const formatted = escapeHtml(formatTurkishShortDate_(dueDate));
+  if (todayIso && dueDate === todayIso) {
+    return "<b>" + formatted + " (Bugün)</b>";
+  }
+  if (tomorrowIso && dueDate === tomorrowIso) {
+    return "<b>" + formatted + " (Yarın)</b>";
+  }
+  return "<b>" + formatted + "</b>";
+}
+
+/**
+ * Formats the optional Linear assigned issues section, grouped day by day
+ * (overdue issues first, then each upcoming due date).
+ *
+ * @param {Array<Object>|null} linearIssues
+ * @param {string=} todayIso Optional TRT ISO date ("YYYY-MM-DD") for Bugün/Yarın labels.
+ * @return {string}
+ */
+function formatLinearIssuesSection_(linearIssues, todayIso) {
+  const lines = ["📌 <b>Linear Görevleri</b>"];
+
+  if (linearIssues === null || linearIssues === undefined) {
+    lines.push("<i>Linear verisi alınamadı (aşağıdaki sistem notuna bak).</i>");
+    return lines.join("\n");
+  }
+
+  if (linearIssues.length === 0) {
+    lines.push("<i>Yaklaşan veya gecikmiş Linear görevi yok.</i>");
+    return lines.join("\n");
+  }
+
+  const cleanTodayIso =
+    todayIso && /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso))
+      ? String(todayIso)
+      : "";
+  const tomorrowIso =
+    cleanTodayIso && typeof addDaysToIsoDate === "function"
+      ? addDaysToIsoDate(cleanTodayIso, 1)
+      : "";
+
+  const overdueIssues = [];
+  const upcomingByDate = {};
+  const upcomingDates = [];
+
+  for (let i = 0; i < linearIssues.length; i++) {
+    const issue = linearIssues[i];
+    if (issue.isOverdue) {
+      overdueIssues.push(issue);
+      continue;
+    }
+    const dateKey = issue.dueDate || "";
+    if (!Object.prototype.hasOwnProperty.call(upcomingByDate, dateKey)) {
+      upcomingByDate[dateKey] = [];
+      upcomingDates.push(dateKey);
+    }
+    upcomingByDate[dateKey].push(issue);
+  }
+
+  if (overdueIssues.length > 0) {
+    lines.push("");
+    lines.push("<b>Gecikenler</b>");
+    for (let i = 0; i < overdueIssues.length; i++) {
+      lines.push(formatLinearIssueLine_(overdueIssues[i], true));
+    }
+  }
+
+  for (let d = 0; d < upcomingDates.length; d++) {
+    const dateKey = upcomingDates[d];
+    const dayIssues = upcomingByDate[dateKey];
+    lines.push("");
+    lines.push(formatLinearDayHeader_(dateKey, cleanTodayIso, tomorrowIso));
+    for (let i = 0; i < dayIssues.length; i++) {
+      lines.push(formatLinearIssueLine_(dayIssues[i], false));
+    }
+  }
+
+  return lines.join("\n");
+}
+
+/**
  * Formats the due `Kendime Notlar` reminders section.
  *
  * @param {Array<Object>|null} dueNotes
@@ -222,9 +360,12 @@ function formatErrorFooter_(errors) {
  *
  * @param {{
  *   dateLabel: string,
+ *   todayIso?: string,
  *   events: Array<Object>|null,
  *   tasksSummary: Object|null,
  *   dueNotes: Array<Object>|null,
+ *   linearEnabled?: boolean,
+ *   linearIssues?: Array<Object>|null,
  *   errors?: Array<string>
  * }} payload
  * @return {string}
@@ -233,14 +374,21 @@ function formatMorningBriefing(payload) {
   const data = payload || {};
   const dateLabel = data.dateLabel || "";
   const errors = Array.isArray(data.errors) ? data.errors.filter(Boolean) : [];
+  const showLinear =
+    Boolean(data.linearEnabled) || Array.isArray(data.linearIssues);
 
   const sections = [
     "☀️ <b>Günaydın!</b>\n<i>" + escapeHtml(dateLabel) + "</i>",
     formatCalendarSection_(data.events),
     formatPriorityTasksSection_(data.tasksSummary),
     formatWeeklyGoalsSection_(data.tasksSummary),
-    formatDueNotesSection_(data.dueNotes),
   ];
+
+  if (showLinear) {
+    sections.push(formatLinearIssuesSection_(data.linearIssues, data.todayIso));
+  }
+
+  sections.push(formatDueNotesSection_(data.dueNotes));
 
   if (errors.length > 0) {
     sections.push(formatErrorFooter_(errors));

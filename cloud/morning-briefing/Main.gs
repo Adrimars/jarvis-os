@@ -22,11 +22,15 @@ function sanitizeErrorMessage_(err, config) {
     err && err.message ? String(err.message) : String(err || "Unknown error");
 
   if (config) {
-    if (config.notionToken) {
-      message = message.split(config.notionToken).join("[REDACTED]");
-    }
-    if (config.telegramBotToken) {
-      message = message.split(config.telegramBotToken).join("[REDACTED]");
+    const secrets = [
+      config.notionToken,
+      config.telegramBotToken,
+      config.linearApiKey,
+    ];
+    for (let i = 0; i < secrets.length; i++) {
+      if (secrets[i]) {
+        message = message.split(secrets[i]).join("[REDACTED]");
+      }
     }
   }
 
@@ -51,9 +55,10 @@ function resolveTriggerDate_(arg) {
 }
 
 /**
- * Queries Google Calendar, Notion Tasks, and Notion Kendime Notlar inside
- * independent try/catch blocks, formats the Turkish HTML briefing, and sends
- * it to Telegram. A single source failure never blocks the remaining sections.
+ * Queries Google Calendar, Notion Tasks, optional Linear assigned issues, and
+ * Notion Kendime Notlar inside independent try/catch blocks, formats the
+ * Turkish HTML briefing, and sends it to Telegram. A single source failure
+ * never blocks the remaining sections.
  *
  * @param {*=} triggerEventOrDate GAS time-driven event object or optional Date.
  * @return {{chunksSent: number, errors: Array<string>}}
@@ -67,6 +72,7 @@ function sendMorningBriefing(triggerEventOrDate) {
   const errors = [];
   let events = null;
   let tasksSummary = null;
+  let linearIssues = null;
   let dueNotes = null;
 
   try {
@@ -93,11 +99,24 @@ function sendMorningBriefing(triggerEventOrDate) {
     errors.push("Notion Kendime Notlar: " + detail);
   }
 
+  if (config.linearEnabled) {
+    try {
+      linearIssues = fetchDueLinearIssues(config, todayIso);
+    } catch (err) {
+      const detail = sanitizeErrorMessage_(err, config);
+      Logger.log("Linear fetch failed: " + detail);
+      errors.push("Linear: " + detail);
+    }
+  }
+
   const htmlMessage = formatMorningBriefing({
     dateLabel: dateLabel,
+    todayIso: todayIso,
     events: events,
     tasksSummary: tasksSummary,
     dueNotes: dueNotes,
+    linearEnabled: Boolean(config.linearEnabled),
+    linearIssues: linearIssues,
     errors: errors,
   });
 
