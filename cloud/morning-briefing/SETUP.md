@@ -1,6 +1,6 @@
 # Jarvis OS — 24/7 Cloud Morning Briefing Setup Runbook
 
-This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, urgent Gmail alerts, and Sunday Weekly Review Prompt using **Google Apps Script** (`Europe/Istanbul`), a **read-only Notion Internal Integration**, and the **Telegram Bot API**.
+This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, urgent Gmail alerts, Saturday Weekend News Digest, and Sunday Weekly Review Prompt using **Google Apps Script** (`Europe/Istanbul`), a **read-only Notion Internal Integration**, and the **Telegram Bot API**.
 
 > **Security Rule:** Never paste `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `NOTION_TOKEN`, `LINEAR_API_KEY`, or private `GMAIL_ALERT_SENDERS` addresses/domains into any file inside this repository or Git history. All secrets and private filter rules live exclusively in Google Apps Script **Project Settings → Script Properties**.
 
@@ -49,7 +49,7 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, ur
 3. Enable the manifest file:
    - Click **Project Settings** (gear icon on the left sidebar).
    - Check **"Show `appsscript.json` manifest file in editor"**.
-4. Return to the **Editor** (`<>`) tab, delete the default `Code.gs` content (or rename `Code.gs` to `Main.gs`), and create/paste all **9 files** from `cloud/morning-briefing/`:
+4. Return to the **Editor** (`<>`) tab, delete the default `Code.gs` content (or rename `Code.gs` to `Main.gs`), and create/paste all **10 files** from `cloud/morning-briefing/`:
 
 | Apps Script File | Local Source File |
 | :--- | :--- |
@@ -59,11 +59,12 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, ur
 | `LinearClient.gs` | `cloud/morning-briefing/LinearClient.gs` |
 | `GmailClient.gs` | `cloud/morning-briefing/GmailClient.gs` |
 | `CalendarClient.gs` | `cloud/morning-briefing/CalendarClient.gs` |
+| `NewsClient.gs` | `cloud/morning-briefing/NewsClient.gs` |
 | `Formatter.gs` | `cloud/morning-briefing/Formatter.gs` |
 | `TelegramClient.gs` | `cloud/morning-briefing/TelegramClient.gs` |
 | `Main.gs` | `cloud/morning-briefing/Main.gs` |
 
-   *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `LinearClient`, `GmailClient`, `CalendarClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
+   *(When clicking **+** → **Script** in the Apps Script editor, type the base name without `.gs`, e.g. `Config`, `NotionClient`, `LinearClient`, `GmailClient`, `CalendarClient`, `NewsClient`, `Formatter`, `TelegramClient`, `Main` — Apps Script appends `.gs` automatically.)*
 5. Click **Save** (`Ctrl+S`).
 
 ---
@@ -102,7 +103,15 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, ur
 
    *(Setting `GMAIL_ALERT_KEYWORDS` replaces the default list, so include any default terms you still want to match. `GmailClient.gs` also auto-manages a bounded `ALERTED_GMAIL_IDS` property of up to 100 message IDs to prevent duplicate Telegram pings. After changing `GMAIL_ALERT_INTERVAL_MINUTES`, re-run `setupTriggers()`.)*
 
-5. Click **Save script properties**.
+5. *(Optional — Weekend News Digest Feed Overrides)* The Saturday `10:00` TRT digest uses curated zero-cost public RSS/Atom feeds out of the box across all 5 categories (`Teknoloji & AI`, `Ekonomi`, `Türkiye Gündemi`, `Dünya Siyaseti`, `Bilim`) with zero API keys required. To override specific categories, optionally set:
+
+| Property Key | Value Source |
+| :--- | :--- |
+| `NEWS_FEEDS_JSON` | Optional JSON object mapping category names to `[{"name": "...", "url": "https://..."}]` arrays |
+
+   *(Any omitted category keeps its built-in default feeds; malformed JSON falls back safely to defaults.)*
+
+6. Click **Save script properties**.
 
 ---
 
@@ -115,12 +124,14 @@ This runbook deploys the zero-cost, PC-independent Telegram Morning Briefing, ur
    - If you are upgrading an existing Apps Script project from Phase 2, adding `https://www.googleapis.com/auth/gmail.readonly` in `appsscript.json` will prompt a one-time OAuth re-authorization for read-only Gmail access.
    - If Google shows "Google hasn't verified this app" (standard for personal Apps Script projects), click **Advanced** → **Go to Jarvis OS Morning Briefing (unsafe)** → **Allow**.
    - Verify the requested scopes match our minimal manifest: read-only Google Calendar, read-only Gmail (`gmail.readonly`), external URL requests, and Apps Script triggers.
-4. Open the **Triggers** (alarm clock icon on the left sidebar) and confirm **exactly 3 active time-driven triggers**:
+4. Open the **Triggers** (alarm clock icon on the left sidebar) and confirm **exactly 4 active time-driven triggers**:
    - `sendMorningBriefing` — Day timer, `08:00` (`Europe/Istanbul`)
    - `sendWeeklyReviewPrompt` — Week timer, every **Sunday** at `20:00` (`Europe/Istanbul`)
    - `checkUrgentEmails` — Minutes timer, every `15` minutes (or configured `GMAIL_ALERT_INTERVAL_MINUTES`)
+   - `sendWeekendNewsDigest` — Week timer, every **Saturday** at `10:00` (`Europe/Istanbul`)
 5. Return to **Editor** (`<>`) → `Main.gs` and run live tests:
    - Select **`testBriefingNow`** → click **Run** → verify the Turkish morning briefing (including the unread urgent Gmail summary section) arrives cleanly on your Telegram phone app.
+   - Select **`testWeekendNewsNow`** → click **Run** → verify the clickable 5-category Turkish weekend news digest arrives cleanly on Telegram.
    - Select **`testWeeklyPromptNow`** → click **Run** → verify the Sunday weekly review Turkish prompt arrives cleanly on Telegram.
    - Select **`testUrgentEmailCheckNow`** → click **Run** after receiving an unread test email matching a VIP sender or urgent keyword (without `List-Unsubscribe` or Promotions category) → verify an instant Turkish Telegram alert arrives, then run **`testUrgentEmailCheckNow`** a second time immediately and confirm zero duplicate alerts are sent.
 
@@ -145,4 +156,5 @@ Confirm that a failure in one data source never suppresses the rest of your morn
 - **`Telegram sendMessage failed (HTTP 400): chat not found`**: Make sure you sent `/start` to your bot from the Telegram account matching `TELEGRAM_CHAT_ID`.
 - **`Linear API query failed (HTTP 401)`**: Verify `LINEAR_API_KEY` is a valid Linear Personal API Key (`lin_api_...`) with no extra spaces or `"Bearer "` prefix.
 - **`GmailApp` permission / scope errors**: Confirm `"https://www.googleapis.com/auth/gmail.readonly"` is saved in `appsscript.json`, then run `setupTriggers()` or `testUrgentEmailCheckNow()` from the editor to approve the updated read-only Gmail OAuth scope.
-- **Duplicate briefings or alerts**: Re-run `setupTriggers()` once — it automatically deletes old triggers for all managed handlers before creating the exact 3 triggers. If an email alert unexpectedly repeats, verify `ALERTED_GMAIL_IDS` is not being manually cleared in **Script Properties**.
+- **RSS feed warnings in `⚠️ Sistem Notu`**: A single temporarily unreachable RSS/Atom feed is isolated per feed so the rest of the 5-category weekend news digest still delivers. If a custom feed persistently fails, inspect or remove it from `NEWS_FEEDS_JSON` in **Script Properties**.
+- **Duplicate briefings or alerts**: Re-run `setupTriggers()` once — it automatically deletes old triggers for all managed handlers before creating the exact 4 triggers. If an email alert unexpectedly repeats, verify `ALERTED_GMAIL_IDS` is not being manually cleared in **Script Properties**.

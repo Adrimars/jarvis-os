@@ -51,6 +51,8 @@
     "dailyHourTrt": 8,
     "weeklyReviewDay": "SUNDAY",
     "weeklyReviewHourTrt": 20,
+    "weekendNewsDay": "SATURDAY",
+    "weekendNewsHourTrt": 10,
     "calendarScope": "primary",
     "notesReadOnly": true
   }

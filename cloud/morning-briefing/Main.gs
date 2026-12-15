@@ -9,6 +9,7 @@ const TRIGGER_HANDLERS_ = {
   MORNING_BRIEFING: "sendMorningBriefing",
   WEEKLY_REVIEW: "sendWeeklyReviewPrompt",
   URGENT_GMAIL_CHECK: "checkUrgentEmails",
+  WEEKEND_NEWS: "sendWeekendNewsDigest",
 };
 
 const SUPPORTED_GMAIL_TRIGGER_MINUTES_ = [1, 5, 10, 15, 30];
@@ -301,10 +302,46 @@ function sendWeeklyReviewPrompt(triggerEventOrDate) {
 }
 
 /**
- * Idempotently installs the 3 Europe/Istanbul time-driven triggers:
+ * Fetches curated public RSS/Atom feeds across 5 categories, formats the
+ * Turkish HTML weekend news digest, and delivers it to Telegram.
+ *
+ * @param {*=} triggerEventOrDate GAS time-driven event object or optional Date.
+ * @return {{chunksSent: number, errors: Array<string>}}
+ */
+function sendWeekendNewsDigest(triggerEventOrDate) {
+  const config = loadConfig();
+  const referenceDate = resolveTriggerDate_(triggerEventOrDate);
+  const dateLabel = formatTurkishDate(referenceDate);
+  const digest = fetchWeekendNewsDigest(referenceDate);
+  const errors = Array.isArray(digest && digest.errors) ? digest.errors : [];
+
+  const htmlMessage = formatWeekendNewsDigest({
+    dateLabel: dateLabel,
+    categories: (digest && digest.categories) || [],
+    errors: errors,
+  });
+
+  const delivery = sendTelegramMessage(config, htmlMessage);
+  Logger.log(
+    "Weekend news digest delivered (" +
+      delivery.chunksSent +
+      " chunk(s), " +
+      errors.length +
+      " feed error(s))."
+  );
+
+  return {
+    chunksSent: delivery.chunksSent,
+    errors: errors,
+  };
+}
+
+/**
+ * Idempotently installs the 4 Europe/Istanbul time-driven triggers:
  *   1. Daily `sendMorningBriefing` at 08:00 TRT
  *   2. Weekly `sendWeeklyReviewPrompt` on Sunday at 20:00 TRT
  *   3. Periodic `checkUrgentEmails` every N minutes (default 15)
+ *   4. Weekly `sendWeekendNewsDigest` on Saturday at 10:00 TRT
  *
  * Safe to re-run: deletes existing triggers for these handlers first so
  * duplicate schedules are never created.
@@ -316,6 +353,7 @@ function setupTriggers() {
     TRIGGER_HANDLERS_.MORNING_BRIEFING,
     TRIGGER_HANDLERS_.WEEKLY_REVIEW,
     TRIGGER_HANDLERS_.URGENT_GMAIL_CHECK,
+    TRIGGER_HANDLERS_.WEEKEND_NEWS,
   ];
   const existingTriggers = ScriptApp.getProjectTriggers() || [];
   let deleted = 0;
@@ -351,10 +389,18 @@ function setupTriggers() {
     .everyMinutes(gmailIntervalMinutes)
     .create();
 
+  ScriptApp.newTrigger(TRIGGER_HANDLERS_.WEEKEND_NEWS)
+    .timeBased()
+    .onWeekDay(ScriptApp.WeekDay.SATURDAY)
+    .atHour(10)
+    .nearMinute(0)
+    .inTimezone(TRT_TIMEZONE)
+    .create();
+
   Logger.log(
     "Triggers synchronized: deleted " +
       deleted +
-      " old trigger(s), created 3 active triggers in " +
+      " old trigger(s), created 4 active triggers in " +
       TRT_TIMEZONE +
       " (Gmail interval: " +
       gmailIntervalMinutes +
@@ -363,7 +409,7 @@ function setupTriggers() {
 
   return {
     deleted: deleted,
-    created: 3,
+    created: 4,
     gmailIntervalMinutes: gmailIntervalMinutes,
   };
 }
@@ -393,4 +439,13 @@ function testWeeklyPromptNow() {
  */
 function testUrgentEmailCheckNow() {
   return checkUrgentEmails();
+}
+
+/**
+ * Manual Apps Script editor test entrypoint for the Saturday weekend news digest.
+ *
+ * @return {{chunksSent: number, errors: Array<string>}}
+ */
+function testWeekendNewsNow() {
+  return sendWeekendNewsDigest();
 }
