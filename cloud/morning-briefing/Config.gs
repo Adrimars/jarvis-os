@@ -56,7 +56,6 @@ const TURKISH_MONTHS_ = [
 ];
 
 /**
-/**
  * Parses a non-negative integer value from Script Properties with a fallback.
  *
  * @param {*} rawValue
@@ -91,6 +90,43 @@ function parsePositiveInt_(rawValue, defaultValue) {
 }
 
 /**
+ * Parses a boolean flag from Script Properties with a fallback.
+ *
+ * @param {*} rawValue
+ * @param {boolean} defaultValue
+ * @return {boolean}
+ */
+function parseBoolean_(rawValue, defaultValue) {
+  if (rawValue === undefined || rawValue === null) {
+    return defaultValue;
+  }
+  if (typeof rawValue === "boolean") {
+    return rawValue;
+  }
+  const normalized = String(rawValue).trim().toLowerCase();
+  if (!normalized) {
+    return defaultValue;
+  }
+  if (
+    normalized === "true" ||
+    normalized === "1" ||
+    normalized === "yes" ||
+    normalized === "on"
+  ) {
+    return true;
+  }
+  if (
+    normalized === "false" ||
+    normalized === "0" ||
+    normalized === "no" ||
+    normalized === "off"
+  ) {
+    return false;
+  }
+  return defaultValue;
+}
+
+/**
  * Normalizes a string token for case-insensitive bilingual matching.
  *
  * @param {*} value
@@ -101,6 +137,24 @@ function normalizeMatchText_(value) {
     return "";
   }
   return String(value).trim().toLowerCase().replace(/i\u0307/g, "i");
+}
+
+/**
+ * Folds Turkish diacritics and dotless "ı" to ASCII equivalents so ASCII emails
+ * (e.g. "Mulakat", "Sinav") match Turkish keywords (e.g. "mülakat", "sınav").
+ *
+ * @param {*} value
+ * @return {string}
+ */
+function foldTurkishAscii_(value) {
+  let normalized = normalizeMatchText_(value);
+  if (!normalized) {
+    return "";
+  }
+  if (typeof normalized.normalize === "function") {
+    normalized = normalized.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+  return normalized.replace(/\u0131/g, "i");
 }
 
 /**
@@ -140,6 +194,8 @@ function parseCsvList_(rawValue) {
  *   linearEnabled: boolean,
  *   linearApiKey: string,
  *   linearLookaheadDays: number,
+ *   gmailAlertEnabled: boolean,
+ *   gmailAlertIncludeImportant: boolean,
  *   gmailAlertSenders: string[],
  *   gmailAlertKeywords: string[],
  *   gmailAlertIntervalMinutes: number,
@@ -180,6 +236,11 @@ function loadConfig() {
     DEFAULT_LINEAR_LOOKAHEAD_DAYS_
   );
 
+  const gmailAlertEnabled = parseBoolean_(props.GMAIL_ALERT_ENABLED, true);
+  const gmailAlertIncludeImportant = parseBoolean_(
+    props.GMAIL_ALERT_INCLUDE_IMPORTANT,
+    false
+  );
   const gmailAlertSenders = parseCsvList_(props.GMAIL_ALERT_SENDERS);
   const parsedGmailKeywords = parseCsvList_(props.GMAIL_ALERT_KEYWORDS);
   const gmailAlertKeywords =
@@ -200,6 +261,8 @@ function loadConfig() {
     linearEnabled: Boolean(linearApiKey),
     linearApiKey: linearApiKey,
     linearLookaheadDays: linearLookaheadDays,
+    gmailAlertEnabled: gmailAlertEnabled,
+    gmailAlertIncludeImportant: gmailAlertIncludeImportant,
     gmailAlertSenders: gmailAlertSenders,
     gmailAlertKeywords: gmailAlertKeywords,
     gmailAlertIntervalMinutes: gmailAlertIntervalMinutes,
@@ -263,6 +326,18 @@ function addDaysToIsoDate(isoDate, days) {
   const month = String(utc.getUTCMonth() + 1).padStart(2, "0");
   const day = String(utc.getUTCDate()).padStart(2, "0");
   return year + "-" + month + "-" + day;
+}
+
+/**
+ * Returns the ISO-8601 UTC offset string for TRT_TIMEZONE (e.g. "+03:00").
+ *
+ * @param {Date=} now Optional reference date.
+ * @return {string}
+ */
+function getTrtOffsetString_(now) {
+  const date = resolveDate_(now);
+  const rawOffset = Utilities.formatDate(date, TRT_TIMEZONE, "XXX");
+  return /^[+-]\d{2}:\d{2}$/.test(rawOffset) ? rawOffset : "+03:00";
 }
 
 /**

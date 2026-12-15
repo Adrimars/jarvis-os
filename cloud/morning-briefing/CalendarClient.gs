@@ -14,8 +14,7 @@
  */
 function getTrtDayBounds_(date) {
   const todayIso = getTodayIsoTrt(date);
-  const rawOffset = Utilities.formatDate(date, TRT_TIMEZONE, "XXX");
-  const tzOffset = /^[+-]\d{2}:\d{2}$/.test(rawOffset) ? rawOffset : "+03:00";
+  const tzOffset = getTrtOffsetString_(date);
 
   return {
     todayIso: todayIso,
@@ -80,6 +79,10 @@ function fetchTodayCalendarEvents(now) {
     if (!isAllDay) {
       const startDate = event.getStartTime();
       const endDate = event.getEndTime();
+      // Skip events from the previous day that ended right at 00:00:00 TRT.
+      if (endDate && endDate.getTime() <= bounds.startOfDay.getTime()) {
+        continue;
+      }
       startMs = startDate ? startDate.getTime() : 0;
       endMs = endDate ? endDate.getTime() : 0;
       startTime = startDate
