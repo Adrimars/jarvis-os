@@ -13,6 +13,7 @@ const TRIGGER_HANDLERS_ = {
 };
 
 const SUPPORTED_GMAIL_TRIGGER_MINUTES_ = [1, 5, 10, 15, 30];
+const SCRIPT_LOCK_TIMEOUT_MS_ = 10000;
 
 /**
  * Formats an error into a concise string with any secrets redacted.
@@ -38,7 +39,27 @@ function sanitizeErrorMessage_(err, config) {
     }
   }
 
+  message = message.replace(/\/bot[^/\s]+/gi, "/bot[REDACTED]");
   return message;
+}
+
+/**
+ * Delivers a Telegram HTML message while ensuring any thrown error has all
+ * secrets redacted before reaching Stackdriver logs or GAS trigger emails.
+ *
+ * @param {Object} config
+ * @param {string} htmlMessage
+ * @param {string} contextLabel
+ * @return {{chunksSent: number}}
+ */
+function deliverTelegramSafely_(config, htmlMessage, contextLabel) {
+  try {
+    return sendTelegramMessage(config, htmlMessage);
+  } catch (err) {
+    const detail = sanitizeErrorMessage_(err, config);
+    Logger.log(contextLabel + " delivery failed: " + detail);
+    throw new Error(detail);
+  }
 }
 
 /**
@@ -115,7 +136,7 @@ function sendMorningBriefing(triggerEventOrDate) {
     }
   }
 
-  if (typeof fetchUrgentEmails === "function") {
+  if (config.gmailAlertEnabled && typeof fetchUrgentEmails === "function") {
     gmailEnabled = true;
     try {
       urgentEmails = fetchUrgentEmails(config);
@@ -139,7 +160,11 @@ function sendMorningBriefing(triggerEventOrDate) {
     errors: errors,
   });
 
-  const delivery = sendTelegramMessage(config, htmlMessage);
+  const delivery = deliverTelegramSafely_(
+    config,
+    htmlMessage,
+    "Morning briefing"
+  );
   Logger.log(
     "Morning briefing delivered (" +
       delivery.chunksSent +
@@ -155,75 +180,66 @@ function sendMorningBriefing(triggerEventOrDate) {
 }
 
 /**
- * Reads the persisted ALERTED_GMAIL_IDS raw string for rollback on delivery failure.
+ * Acquires the Apps Script execution lock if LockService is available.
  *
- * @return {string|null}
+ * @return {Object|null} Lock instance if acquired, null if LockService absent.
  */
-function snapshotAlertedGmailProperty_() {
-  try {
-    const scriptProps = PropertiesService.getScriptProperties();
-    if (scriptProps && typeof scriptProps.getProperty === "function") {
-      return scriptProps.getProperty("ALERTED_GMAIL_IDS");
-    }
-    if (scriptProps && typeof scriptProps.getProperties === "function") {
-      const props = scriptProps.getProperties() || {};
-      return Object.prototype.hasOwnProperty.call(props, "ALERTED_GMAIL_IDS")
-        ? props.ALERTED_GMAIL_IDS
-        : null;
-    }
-  } catch (err) {
+function acquireScriptLockIfAvailable_() {
+  if (
+    typeof LockService === "undefined" ||
+    !LockService ||
+    typeof LockService.getScriptLock !== "function"
+  ) {
     return null;
   }
-  return null;
-}
-
-/**
- * Restores ALERTED_GMAIL_IDS if Telegram delivery fails after deduplication.
- *
- * @param {string|null} previousRaw
- */
-function restoreAlertedGmailProperty_(previousRaw) {
-  try {
-    const scriptProps = PropertiesService.getScriptProperties();
-    if (!scriptProps) {
-      return;
-    }
-    if (previousRaw === null || previousRaw === undefined) {
-      if (typeof scriptProps.deleteProperty === "function") {
-        scriptProps.deleteProperty("ALERTED_GMAIL_IDS");
-      } else if (typeof scriptProps.setProperty === "function") {
-        scriptProps.setProperty("ALERTED_GMAIL_IDS", "[]");
-      }
-    } else if (typeof scriptProps.setProperty === "function") {
-      scriptProps.setProperty("ALERTED_GMAIL_IDS", String(previousRaw));
-    }
-  } catch (err) {
-    // Best-effort rollback only.
+  const lock = LockService.getScriptLock();
+  if (!lock || typeof lock.tryLock !== "function") {
+    return null;
   }
+  if (!lock.tryLock(SCRIPT_LOCK_TIMEOUT_MS_)) {
+    return false;
+  }
+  return lock;
 }
 
 /**
  * Polls recent unread Gmail threads for newly arrived urgent emails and
  * pushes an instant Turkish Telegram alert when unalerted matches are found.
+ * Commits ALERTED_GMAIL_IDS only after Telegram delivery succeeds.
  *
  * @param {*=} _triggerEvent Optional GAS time-driven trigger event object.
- * @return {{alertedCount: number, chunksSent: number}}
+ * @return {{alertedCount: number, chunksSent: number, skipped?: boolean}}
  */
 function checkUrgentEmails(_triggerEvent) {
   const config = loadConfig();
-  const urgentEmails = fetchUrgentEmails(config);
-  const previousAlertedRaw = snapshotAlertedGmailProperty_();
-  const unalerted = filterUnalertedEmails(urgentEmails);
-
-  if (unalerted.length === 0) {
-    Logger.log("No new urgent Gmail messages found.");
-    return { alertedCount: 0, chunksSent: 0 };
+  if (!config.gmailAlertEnabled) {
+    Logger.log("Urgent Gmail alerts disabled via GMAIL_ALERT_ENABLED.");
+    return { alertedCount: 0, chunksSent: 0, skipped: true };
   }
 
-  const htmlMessage = formatUrgentEmailAlert(unalerted);
+  const lock = acquireScriptLockIfAvailable_();
+  if (lock === false) {
+    Logger.log("Skipping urgent Gmail check: another run holds the script lock.");
+    return { alertedCount: 0, chunksSent: 0, skipped: true };
+  }
 
   try {
-    const delivery = sendTelegramMessage(config, htmlMessage);
+    const urgentEmails = fetchUrgentEmails(config);
+    const unalerted = findUnalertedEmails(urgentEmails);
+
+    if (unalerted.length === 0) {
+      Logger.log("No new urgent Gmail messages found.");
+      return { alertedCount: 0, chunksSent: 0 };
+    }
+
+    const htmlMessage = formatUrgentEmailAlert(unalerted);
+    const delivery = deliverTelegramSafely_(
+      config,
+      htmlMessage,
+      "Urgent Gmail alert"
+    );
+
+    recordAlertedEmails(unalerted);
     Logger.log(
       "Urgent Gmail alert delivered (" +
         unalerted.length +
@@ -235,12 +251,35 @@ function checkUrgentEmails(_triggerEvent) {
       alertedCount: unalerted.length,
       chunksSent: delivery.chunksSent,
     };
-  } catch (err) {
-    restoreAlertedGmailProperty_(previousAlertedRaw);
-    const detail = sanitizeErrorMessage_(err, config);
-    Logger.log("Urgent Gmail alert delivery failed: " + detail);
-    throw new Error(detail);
+  } finally {
+    if (lock && typeof lock.releaseLock === "function") {
+      try {
+        lock.releaseLock();
+      } catch (e) {
+        // Ignore lock release failures.
+      }
+    }
   }
+}
+
+/**
+ * Reads whether GMAIL_ALERT_ENABLED is active in ScriptProperties (default true).
+ *
+ * @return {boolean}
+ */
+function resolveGmailAlertEnabled_() {
+  let rawEnabled = null;
+  try {
+    const scriptProps = PropertiesService.getScriptProperties();
+    if (scriptProps && typeof scriptProps.getProperty === "function") {
+      rawEnabled = scriptProps.getProperty("GMAIL_ALERT_ENABLED");
+    } else if (scriptProps && typeof scriptProps.getProperties === "function") {
+      rawEnabled = (scriptProps.getProperties() || {}).GMAIL_ALERT_ENABLED;
+    }
+  } catch (err) {
+    rawEnabled = null;
+  }
+  return parseBoolean_(rawEnabled, true);
 }
 
 /**
@@ -292,7 +331,11 @@ function sendWeeklyReviewPrompt(triggerEventOrDate) {
   const referenceDate = resolveTriggerDate_(triggerEventOrDate);
   const dateLabel = formatTurkishDate(referenceDate);
   const htmlMessage = formatWeeklyReviewPrompt(dateLabel);
-  const delivery = sendTelegramMessage(config, htmlMessage);
+  const delivery = deliverTelegramSafely_(
+    config,
+    htmlMessage,
+    "Weekly review prompt"
+  );
 
   Logger.log(
     "Weekly review prompt delivered (" + delivery.chunksSent + " chunk(s))."
@@ -321,7 +364,11 @@ function sendWeekendNewsDigest(triggerEventOrDate) {
     errors: errors,
   });
 
-  const delivery = sendTelegramMessage(config, htmlMessage);
+  const delivery = deliverTelegramSafely_(
+    config,
+    htmlMessage,
+    "Weekend news digest"
+  );
   Logger.log(
     "Weekend news digest delivered (" +
       delivery.chunksSent +
@@ -366,7 +413,9 @@ function setupTriggers() {
     }
   }
 
+  const gmailEnabled = resolveGmailAlertEnabled_();
   const gmailIntervalMinutes = resolveGmailTriggerIntervalMinutes_();
+  let created = 0;
 
   ScriptApp.newTrigger(TRIGGER_HANDLERS_.MORNING_BRIEFING)
     .timeBased()
@@ -375,6 +424,7 @@ function setupTriggers() {
     .nearMinute(0)
     .inTimezone(TRT_TIMEZONE)
     .create();
+  created++;
 
   ScriptApp.newTrigger(TRIGGER_HANDLERS_.WEEKLY_REVIEW)
     .timeBased()
@@ -383,11 +433,15 @@ function setupTriggers() {
     .nearMinute(0)
     .inTimezone(TRT_TIMEZONE)
     .create();
+  created++;
 
-  ScriptApp.newTrigger(TRIGGER_HANDLERS_.URGENT_GMAIL_CHECK)
-    .timeBased()
-    .everyMinutes(gmailIntervalMinutes)
-    .create();
+  if (gmailEnabled) {
+    ScriptApp.newTrigger(TRIGGER_HANDLERS_.URGENT_GMAIL_CHECK)
+      .timeBased()
+      .everyMinutes(gmailIntervalMinutes)
+      .create();
+    created++;
+  }
 
   ScriptApp.newTrigger(TRIGGER_HANDLERS_.WEEKEND_NEWS)
     .timeBased()
@@ -396,20 +450,24 @@ function setupTriggers() {
     .nearMinute(0)
     .inTimezone(TRT_TIMEZONE)
     .create();
+  created++;
 
   Logger.log(
     "Triggers synchronized: deleted " +
       deleted +
-      " old trigger(s), created 4 active triggers in " +
+      " old trigger(s), created " +
+      created +
+      " active trigger(s) in " +
       TRT_TIMEZONE +
-      " (Gmail interval: " +
-      gmailIntervalMinutes +
-      "m)."
+      " (Gmail: " +
+      (gmailEnabled ? gmailIntervalMinutes + "m" : "disabled") +
+      ")."
   );
 
   return {
     deleted: deleted,
-    created: 4,
+    created: created,
+    gmailEnabled: gmailEnabled,
     gmailIntervalMinutes: gmailIntervalMinutes,
   };
 }
