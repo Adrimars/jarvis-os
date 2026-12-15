@@ -12,6 +12,7 @@ const ALL_GAS_FILES = [
   "LinearClient.gs",
   "GmailClient.gs",
   "CalendarClient.gs",
+  "NewsClient.gs",
   "Formatter.gs",
   "TelegramClient.gs",
   "Main.gs",
@@ -195,7 +196,7 @@ function createGmailGasContext({
       },
     },
     ScriptApp: {
-      WeekDay: { SUNDAY: "SUNDAY" },
+      WeekDay: { SUNDAY: "SUNDAY", SATURDAY: "SATURDAY" },
       getProjectTriggers() {
         return existingTriggers;
       },
@@ -585,11 +586,12 @@ test("checkUrgentEmails rolls back ALERTED_GMAIL_IDS if Telegram delivery fails"
   assert.equal(store.ALERTED_GMAIL_IDS, undefined);
 });
 
-test("setupTriggers idempotently deletes existing managed triggers and installs 3 triggers with configured Gmail interval", () => {
+test("setupTriggers idempotently deletes existing managed triggers and installs 4 triggers with configured Gmail interval", () => {
   const existingTriggers = [
     { getHandlerFunction: () => "sendMorningBriefing" },
     { getHandlerFunction: () => "sendWeeklyReviewPrompt" },
     { getHandlerFunction: () => "checkUrgentEmails" },
+    { getHandlerFunction: () => "sendWeekendNewsDigest" },
     { getHandlerFunction: () => "unrelatedOtherHandler" },
   ];
 
@@ -600,17 +602,25 @@ test("setupTriggers idempotently deletes existing managed triggers and installs 
   });
 
   const summary = context.setupTriggers();
-  assert.equal(summary.deleted, 3);
-  assert.equal(summary.created, 3);
+  assert.equal(summary.deleted, 4);
+  assert.equal(summary.created, 4);
   assert.equal(summary.gmailIntervalMinutes, 10);
-  assert.equal(deletedTriggers.length, 3);
-  assert.equal(createdTriggers.length, 3);
+  assert.equal(deletedTriggers.length, 4);
+  assert.equal(createdTriggers.length, 4);
 
   const gmailTrigger = createdTriggers.find(
     (t) => t.handlerFunction === "checkUrgentEmails"
   );
   assert.ok(gmailTrigger);
   assert.equal(gmailTrigger.everyMinutes, 10);
+
+  const weekendTrigger = createdTriggers.find(
+    (t) => t.handlerFunction === "sendWeekendNewsDigest"
+  );
+  assert.ok(weekendTrigger);
+  assert.equal(weekendTrigger.onWeekDay, "SATURDAY");
+  assert.equal(weekendTrigger.atHour, 10);
+  assert.equal(weekendTrigger.inTimezone, "Europe/Istanbul");
 });
 
 test("sendMorningBriefing includes unread urgent Gmail summary even if already alerted and isolates Gmail failures", () => {

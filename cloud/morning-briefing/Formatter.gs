@@ -533,3 +533,80 @@ function formatWeeklyReviewPrompt(dateLabel) {
 
   return lines.join("\n");
 }
+
+const NEWS_CATEGORY_EMOJI_ = {
+  "Teknoloji & AI": "🤖",
+  Ekonomi: "💹",
+  "Türkiye Gündemi": "🇹🇷",
+  "Dünya Siyaseti": "🌍",
+  Bilim: "🔬",
+};
+
+/**
+ * Formats a single news digest category section with clickable source links.
+ *
+ * @param {{name: string, items: Array<Object>}} category
+ * @return {string}
+ */
+function formatNewsCategorySection_(category) {
+  const name = category && category.name ? String(category.name) : "Haberler";
+  const emoji = NEWS_CATEGORY_EMOJI_[name] || "📰";
+  const lines = [emoji + " <b>" + escapeHtml(name) + "</b>"];
+  const items = category && Array.isArray(category.items) ? category.items : [];
+
+  if (items.length === 0) {
+    lines.push("<i>Bu kategoride son 7 gün için haber bulunamadı.</i>");
+    return lines.join("\n");
+  }
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i] || {};
+    const safeUrl = sanitizeHttpUrl_(item.url);
+    const escapedTitle = escapeHtml(item.title || "(Başlıksız)");
+    const headlineHtml = safeUrl
+      ? '<a href="' + safeUrl + '"><b>' + escapedTitle + "</b></a>"
+      : "<b>" + escapedTitle + "</b>";
+    const sourceSuffix = item.source
+      ? " <i>(" + escapeHtml(item.source) + ")</i>"
+      : "";
+    lines.push("• " + headlineHtml + sourceSuffix);
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Builds the Saturday 10:00 TRT Turkish 5-category weekend news digest in
+ * Telegram HTML format, compatible with 4000-character message chunking.
+ *
+ * @param {{
+ *   dateLabel: string,
+ *   categories: Array<{name: string, items: Array<Object>}>,
+ *   errors?: Array<string>
+ * }} payload
+ * @return {string}
+ */
+function formatWeekendNewsDigest(payload) {
+  const data = payload || {};
+  const dateLabel = data.dateLabel || "";
+  const categories = Array.isArray(data.categories) ? data.categories : [];
+  const errors = Array.isArray(data.errors) ? data.errors.filter(Boolean) : [];
+
+  const sections = [
+    "🗞️ <b>Hafta Sonu Haber Özeti</b>\n<i>" + escapeHtml(dateLabel) + "</i>",
+  ];
+
+  if (categories.length === 0) {
+    sections.push("<i>Gösterilecek haber kategorisi bulunamadı.</i>");
+  } else {
+    for (let i = 0; i < categories.length; i++) {
+      sections.push(formatNewsCategorySection_(categories[i]));
+    }
+  }
+
+  if (errors.length > 0) {
+    sections.push(formatErrorFooter_(errors));
+  }
+
+  return sections.join("\n\n");
+}
